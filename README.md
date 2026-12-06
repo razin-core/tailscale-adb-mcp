@@ -19,6 +19,9 @@ Local Python MCP server (`FastMCP` / stdio, Pydantic v2) for safe Android UI aut
   - `android_install`, `android_push`
   - **Phase 2 (`adb-doctor`, read-only):** `android_doctor_battery`, `android_doctor_radio`, `android_doctor_system`
 
+- **Optional Phase 3 (`uiautomator2`) Backend:**
+  - Install with `uv sync --extra u2` and set `TAILSCALE_ADB_UI_BACKEND=uiautomator2` to dump live viewfinders (e.g. GCam) and non-focusable overlays without changing MCP tool schemas or the Safety Layer.
+
 ## Configuration
 
 All configuration is provided via environment variables (no hardcoded IPs or serials):
@@ -28,11 +31,13 @@ All configuration is provided via environment variables (no hardcoded IPs or ser
 - `TAILSCALE_ADB_DEVICE_HINT`: Tailscale hostname/DNS hint for dynamic IP resolution
 - `TAILSCALE_ADB_SNAPSHOT_TTL_SEC`: `@eN` reference TTL in seconds (default: `20`)
 - `TAILSCALE_ADB_TOP_BAR_GUARD_PX`: top-bar tap guard height in pixels (default: `140`)
+- `TAILSCALE_ADB_UI_BACKEND`: UI automation backend, `adb` (default) or `uiautomator2`
 
 ## Development
 
 ```bash
-uv sync --extra dev
+uv sync --extra dev          # base + dev tools (uiautomator2 not required)
+uv sync --extra dev --extra u2  # optional Phase 3 uiautomator2 backend
 uv run ruff check .
 uv run pytest -m "not live" -v
 ```

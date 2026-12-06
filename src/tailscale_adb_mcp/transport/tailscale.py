@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from tailscale_adb_mcp.config import Settings
@@ -240,6 +241,8 @@ async def disconnect_device(
     runner: AdbRunner,
     ref_cache: RefCache,
     serial: str | None = None,
+    *,
+    on_disconnect: Callable[[], None] | None = None,
 ) -> DisconnectResult:
     """Disconnect the active or specified ADB serial and invalidate the UI ref cache."""
     target = serial.strip() if serial is not None else runner.active_serial
@@ -261,6 +264,8 @@ async def disconnect_device(
             runner.set_active_serial(None)
 
     ref_cache.invalidate()
+    if on_disconnect is not None:
+        on_disconnect()
     remaining = [
         dev_serial
         for dev_serial, state in await list_adb_devices(runner)

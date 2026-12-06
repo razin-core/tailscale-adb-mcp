@@ -58,3 +58,42 @@ async def test_server_doctor_tool_wraps_offline_error_cleanly(
     result = await server.call_tool("android_doctor_battery", {})
     text = str(result)
     assert "DEVICE_OFFLINE" in text
+
+
+async def test_server_with_u2_backend_keeps_exact_tool_set_and_resets_on_disconnect(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    from tailscale_adb_mcp.harness.u2_backend import UiAutomator2Backend
+    from tailscale_adb_mcp.transport.runner import AdbResult
+    from tests.unit.test_u2_backend import FakeU2Device
+
+    u2_settings = default_settings.model_copy(update={"ui_backend": "uiautomator2"})
+    connect_calls: list[str] = []
+
+    def _connect(serial: str) -> FakeU2Device:
+        connect_calls.append(serial)
+        return FakeU2Device(serial, xml="<hierarchy><node bounds='[0,0][100,100]' /></hierarchy>")
+
+    u2_backend = UiAutomator2Backend(fake_runner, connect_fn=_connect)
+    server = create_server(settings=u2_settings, runner=fake_runner, backend=u2_backend)
+
+    # Exact same 12 MCP tools (zero schema changes in Phase 3).
+    tools = await server.list_tools()
+    assert len(tools) == 12
+
+    # Warm cached handle, then disconnect via MCP tool.
+    await u2_backend.dump_hierarchy()
+    assert connect_calls == ["100.64.0.42:5555"]
+
+    fake_runner.on_run(
+        lambda args: args == ("devices",),
+        AdbResult(0, "List of devices attached\n\n", ""),
+    )
+    disc_result = await server.call_tool("android_disconnect", {})
+    assert "100.64.0.42:5555" in str(disc_result)
+
+    # Re-assign serial and verify handle was reset by android_disconnect.
+    fake_runner.set_active_serial("100.64.0.42:5555")
+    await u2_backend.dump_hierarchy()
+    assert connect_calls == ["100.64.0.42:5555", "100.64.0.42:5555"]

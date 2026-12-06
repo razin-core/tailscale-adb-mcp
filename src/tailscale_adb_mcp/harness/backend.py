@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from tailscale_adb_mcp.errors import ErrorCode, McpToolError
 from tailscale_adb_mcp.harness.xml_tree import clean_uiautomator_xml
 from tailscale_adb_mcp.transport.runner import AdbRunner
+
+if TYPE_CHECKING:
+    from tailscale_adb_mcp.config import Settings
 
 _TMP_DUMP_PATH = "/data/local/tmp/uidump.xml"
 _IDLE_ERROR_MARKER = "could not get idle state"
@@ -177,3 +181,17 @@ class AdbUiAutomatorBackend:
                     "adb exec-out screencap -p returned empty image data.",
                 )
             return data
+
+
+def create_ui_backend(
+    settings: Settings,
+    runner: AdbRunner,
+    *,
+    u2_connect_fn: Callable[[str], Any] | None = None,
+) -> UiBackend:
+    """Create the configured UiBackend ('adb' or 'uiautomator2')."""
+    if settings.ui_backend == "uiautomator2":
+        from tailscale_adb_mcp.harness.u2_backend import UiAutomator2Backend
+
+        return UiAutomator2Backend(runner, connect_fn=u2_connect_fn)
+    return AdbUiAutomatorBackend(runner)

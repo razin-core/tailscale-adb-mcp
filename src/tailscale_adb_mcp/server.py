@@ -12,7 +12,7 @@ from tailscale_adb_mcp.doctor import (
 )
 from tailscale_adb_mcp.errors import McpToolError
 from tailscale_adb_mcp.harness.actions import AndroidHarness
-from tailscale_adb_mcp.harness.backend import AdbUiAutomatorBackend, UiBackend
+from tailscale_adb_mcp.harness.backend import UiBackend, create_ui_backend
 from tailscale_adb_mcp.harness.files import install_apk, push_file
 from tailscale_adb_mcp.harness.ref_cache import RefCache
 from tailscale_adb_mcp.models import (
@@ -45,7 +45,7 @@ def create_server(
     """Create and configure the MCP server with all Phase 1 Android tools."""
     cfg = settings or Settings()
     adb_runner = runner or SubprocessAdbRunner(adb_binary=cfg.adb_binary)
-    ui_backend = backend or AdbUiAutomatorBackend(adb_runner)
+    ui_backend = backend or create_ui_backend(cfg, adb_runner)
     cache = ref_cache or RefCache()
     harness = AndroidHarness(adb_runner, ui_backend, cfg, cache)
 
@@ -63,7 +63,12 @@ def create_server(
     async def android_disconnect(serial: str | None = None) -> DisconnectResult:
         """Disconnect the active or specified ADB serial and clear cached UI refs."""
         try:
-            return await disconnect_device(adb_runner, cache, serial=serial)
+            return await disconnect_device(
+                adb_runner,
+                cache,
+                serial=serial,
+                on_disconnect=getattr(ui_backend, "reset", None),
+            )
         except McpToolError as exc:
             return DisconnectResult(ok=False, error=exc.error)
 

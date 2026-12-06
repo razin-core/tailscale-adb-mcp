@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     adb_binary: str = "adb"
     tailscale_binary: str = "tailscale"
     screenshot_dir: str = "/tmp/tailscale_adb_mcp"
+    ui_backend: Literal["adb", "uiautomator2"] = "adb"
 
     @field_validator("allowlist_packages", "allowlist_push_dirs", mode="before")
     @classmethod
