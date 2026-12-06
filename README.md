@@ -12,30 +12,25 @@ Running an AI agent directly against a personal Android phone over raw `adb shel
 
 `tailscale-adb-mcp` puts a **deterministic Safety Layer** and a **compact `@e1..@eN` UI harness** between the LLM and `adb`:
 
-```text
-MCP Client (Antigravity / Claude / Cursor)
-        │  stdio JSON-RPC (12 typed Pydantic v2 tools)
-        ▼
-┌──────────────────────────────────────────────────────────┐
-│  Safety Layer (fail-closed)                              │
-│  • Hardcoded DENYLIST_PACKAGES (non-overridable)         │
-│  • Mandatory ALLOWLIST_PACKAGES & ALLOWLIST_PUSH_DIRS    │
-│  • FOREGROUND_MISMATCH guard (dumpsys window displays)   │
-│  • Top-bar heads-up notification guard (y < 140px)       │
-│  • Pure-Python binary AndroidManifest.xml APK verifier   │
-│  • Single-use @eN RefCache (TTL 20s, invalidated on act) │
-└─────────────────────────┬────────────────────────────────┘
-                          ▼
-┌──────────────────────────────────────────────────────────┐
-│  UiBackend Protocol & Read-Only Doctor                   │
-│  • v0.1 AdbUiAutomatorBackend (zero phone dependencies)  │
-│  • v0.2 UiAutomator2Backend (optional `--extra u2`)      │
-│  • Read-only `adb-doctor` (battery, radio, system)       │
-│  • SubprocessAdbRunner (`create_subprocess_exec`, lock)  │
-└─────────────────────────┬────────────────────────────────┘
-                          ▼
-        Tailscale + Android Wireless Debugging (no root)
+## Architecture Overview
+
+```mermaid
+flowchart TD
+    A["MCP Client (Antigravity / Claude / Cursor)\nstdio JSON-RPC · 12 Pydantic v2 tools"] --> B["Deterministic Safety Layer (safety/)\nAllowlist · Denylist · Display #0 Focus · Top-Bar · APK Manifest"]
+    B --> C["UI Harness (harness/)\n@e1..@eN RefCache (TTL 20s) · Assert · Logs · 720px JPEG"]
+    B --> D["Read-Only Doctor (doctor/)\nBattery · Radio (LTE/NR) · System (RAM/ZRAM/Thermals)"]
+    C --> E["UiBackend Protocol\nAdbUiAutomatorBackend (v0.1) | UiAutomator2Backend (--extra u2)"]
+    D --> F["SubprocessAdbRunner (transport/)\ncreate_subprocess_exec · asyncio.Lock · TailscaleResolver"]
+    E --> F
+    F --> G["Android Device (no root)\nTailscale + Wireless Debugging"]
 ```
+
+### Safety Guarantees (Fail-Closed)
+
+- **Two-tier package policy:** hardcoded `DENYLIST_PACKAGES` (non-overridable) + mandatory `TAILSCALE_ADB_ALLOWLIST_PACKAGES` (empty = all UI/install actions blocked).
+- **Focus & heads-up guards:** `FOREGROUND_MISMATCH` scoped to `Display #0` (`dumpsys window displays`), controlled exceptions for `permissioncontroller` and IME `type`, plus `TOP_BAR_GUARD_PX` (`y < 140px`) on both tap and swipe endpoints.
+- **No stale taps or raw dumps:** `@eN` refs expire after `20s` and invalidate immediately after every `act`; `android_logs` uses `logcat -T` + `<= 80` lines; `android_screenshot` writes `<= 720px` `0o600` JPEGs to disk (no base64).
+- **Pure-Python APK & path checks:** binary `AndroidManifest.xml` verification before `adb install -r` (no `aapt2`) and strict allowlisted POSIX path normalization for `android_push`.
 
 ## MCP Tools (12 Total)
 
@@ -99,7 +94,7 @@ All policy and device settings are injected via environment variables (no hardco
 
 ## Verification & Testing
 
-- **Offline unit suite (CI):** `120` tests running 100% offline against `FakeAdbRunner` and anonymized Android 16 fixtures (zero device required).
+- **Offline unit suite (CI):** `126` tests running 100% offline against `FakeAdbRunner` and anonymized Android 16 fixtures (zero device required).
 - **Live smoke test:** verified over Tailscale on Android 16 (`@pytest.mark.live`, excluded from CI).
 
 ```bash
