@@ -1,0 +1,5 @@
+WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+  Display: mDisplayId=0 (organized)
+    mCurrentFocus=Window{9a8b7c6 u0 com.android.launcher3/com.android.launcher3.Launcher}
+    mFocusedApp=ActivityRecord{5d6e7f8 u0 com.example.testapp/.MainActivity t42}
+    Window #1 Window{deadbeef u0 com.example.testapp}: ty=APPLICATION_OVERLAY

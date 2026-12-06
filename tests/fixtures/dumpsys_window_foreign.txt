@@ -1,0 +1,4 @@
+WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+  Display: mDisplayId=0 (organized)
+    mCurrentFocus=Window{9a8b7c6 u0 com.android.launcher3/com.android.launcher3.Launcher}
+    mFocusedApp=ActivityRecord{4c3b2a1 u0 com.android.launcher3/.Launcher t1}

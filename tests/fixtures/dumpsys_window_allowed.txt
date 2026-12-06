@@ -1,0 +1,4 @@
+WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+  Display: mDisplayId=0 (organized)
+    mCurrentFocus=Window{1a2b3c4 u0 com.example.testapp/com.example.testapp.MainActivity}
+    mFocusedApp=ActivityRecord{5d6e7f8 u0 com.example.testapp/.MainActivity t42}

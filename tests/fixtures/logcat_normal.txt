@@ -1,0 +1,3 @@
+12-06 12:00:01.100  4321  4321 W TestApp : BLE scan started
+12-06 12:00:02.250  4321  4321 W TestApp : Battery level updated: 85%
+12-06 12:00:03.500  4321  4321 E TestApp : Minor GATT retry (non-fatal)

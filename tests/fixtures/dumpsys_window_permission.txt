@@ -1,0 +1,4 @@
+WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)
+  Display: mDisplayId=0 (organized)
+    mCurrentFocus=Window{2b3c4d5 u0 com.google.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity}
+    mFocusedApp=ActivityRecord{5d6e7f8 u0 com.example.testapp/.MainActivity t42}

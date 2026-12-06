@@ -1,0 +1,23 @@
+{
+  "BackendState": "Running",
+  "Self": {
+    "HostName": "dev-workstation",
+    "DNSName": "dev-workstation.example.ts.net.",
+    "TailscaleIPs": ["100.64.0.1"],
+    "Online": true
+  },
+  "Peer": {
+    "nodekey:00000000000000000000000000000001": {
+      "HostName": "test-android-phone",
+      "DNSName": "test-android-phone.example.ts.net.",
+      "TailscaleIPs": ["100.64.0.42", "fd7a:115c:a1e0::42"],
+      "Online": true
+    },
+    "nodekey:00000000000000000000000000000002": {
+      "HostName": "offline-tablet",
+      "DNSName": "offline-tablet.example.ts.net.",
+      "TailscaleIPs": ["100.64.0.99"],
+      "Online": false
+    }
+  }
+}
