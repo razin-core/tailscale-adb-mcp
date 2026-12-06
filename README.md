@@ -1,43 +1,112 @@
 # tailscale-adb-mcp
 
-Local Python MCP server (`FastMCP` / stdio, Pydantic v2) for safe Android UI automation over Tailscale Wireless Debugging without root or Appium.
+[![CI](https://github.com/razin-core/tailscale-adb-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/razin-core/tailscale-adb-mcp/actions/workflows/ci.yml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-## Features (Phase 1 — Core + `android-harness` MVP)
+Local Python MCP server (`stdio`, Pydantic v2) for **safe, deterministic Android UI automation and read-only device diagnostics** over Tailscale + Android Wireless Debugging — no root, no Appium, and no raw `dumpsys`/base64 flooding LLM context.
 
-- **Deterministic Safety Layer:**
-  - Hardcoded protected system package `DENYLIST_PACKAGES` (cannot be overridden by env).
-  - Mandatory `TAILSCALE_ADB_ALLOWLIST_PACKAGES` (fail-closed when empty).
-  - Foreground window guard (`dumpsys window displays`) with controlled exceptions for `permissioncontroller` (`allow_system_dialog=True`) and IME during `type`.
-  - Top-bar heads-up notification guard (`TAILSCALE_ADB_TOP_BAR_GUARD_PX`, default `140px`).
-  - Pure-Python Android Binary XML (`AndroidManifest.xml`) parser to verify APK package names before `adb install -r` (no `aapt2` dependency).
-  - Strict `adb push` path allowlisting (`TAILSCALE_ADB_ALLOWLIST_PUSH_DIRS`) and printable ASCII input validation for `input text`.
-- **MCP Tools:**
-  - `android_connect`, `android_disconnect`
-  - `android_snapshot`, `android_act`, `android_assert`
-  - `android_logs` (with post-crash fallback when process has exited)
-  - `android_screenshot` (Pillow JPEG saved to `/tmp/tailscale_adb_mcp/`, max width `720px`, no base64)
-  - `android_install`, `android_push`
-  - **Phase 2 (`adb-doctor`, read-only):** `android_doctor_battery`, `android_doctor_radio`, `android_doctor_system`
+## Why This Exists
 
-- **Optional Phase 3 (`uiautomator2`) Backend:**
-  - Install with `uv sync --extra u2` and set `TAILSCALE_ADB_UI_BACKEND=uiautomator2` to dump live viewfinders (e.g. GCam) and non-focusable overlays without changing MCP tool schemas or the Safety Layer.
+Running an AI agent directly against a personal Android phone over raw `adb shell` is fragile and unsafe: a heads-up notification, incoming call, or banking app can steal focus mid-tap, while raw `dumpsys` and base64 screenshots burn tens of thousands of tokens.
 
-## Configuration
+`tailscale-adb-mcp` puts a **deterministic Safety Layer** and a **compact `@e1..@eN` UI harness** between the LLM and `adb`:
 
-All configuration is provided via environment variables (no hardcoded IPs or serials):
+```text
+MCP Client (Antigravity / Claude / Cursor)
+        │  stdio JSON-RPC (12 typed Pydantic v2 tools)
+        ▼
+┌──────────────────────────────────────────────────────────┐
+│  Safety Layer (fail-closed)                              │
+│  • Hardcoded DENYLIST_PACKAGES (non-overridable)         │
+│  • Mandatory ALLOWLIST_PACKAGES & ALLOWLIST_PUSH_DIRS    │
+│  • FOREGROUND_MISMATCH guard (dumpsys window displays)   │
+│  • Top-bar heads-up notification guard (y < 140px)       │
+│  • Pure-Python binary AndroidManifest.xml APK verifier   │
+│  • Single-use @eN RefCache (TTL 20s, invalidated on act) │
+└─────────────────────────┬────────────────────────────────┘
+                          ▼
+┌──────────────────────────────────────────────────────────┐
+│  UiBackend Protocol & Read-Only Doctor                   │
+│  • v0.1 AdbUiAutomatorBackend (zero phone dependencies)  │
+│  • v0.2 UiAutomator2Backend (optional `--extra u2`)      │
+│  • Read-only `adb-doctor` (battery, radio, system)       │
+│  • SubprocessAdbRunner (`create_subprocess_exec`, lock)  │
+└─────────────────────────┬────────────────────────────────┘
+                          ▼
+        Tailscale + Android Wireless Debugging (no root)
+```
 
-- `TAILSCALE_ADB_ALLOWLIST_PACKAGES`: comma-separated allowed package names (default: empty)
-- `TAILSCALE_ADB_ALLOWLIST_PUSH_DIRS`: comma-separated allowed remote directories for `android_push`
-- `TAILSCALE_ADB_DEVICE_HINT`: Tailscale hostname/DNS hint for dynamic IP resolution
-- `TAILSCALE_ADB_SNAPSHOT_TTL_SEC`: `@eN` reference TTL in seconds (default: `20`)
-- `TAILSCALE_ADB_TOP_BAR_GUARD_PX`: top-bar tap guard height in pixels (default: `140`)
-- `TAILSCALE_ADB_UI_BACKEND`: UI automation backend, `adb` (default) or `uiautomator2`
+## MCP Tools (12 Total)
 
-## Development
+| Category | Tool | What It Does |
+| :--- | :--- | :--- |
+| **Session** | `android_connect` | Dynamically resolves phone IP via `tailscale status --json`, recovers stale `offline` state, connects ADB |
+| | `android_disconnect` | Disconnects active/specified ADB serial, clears `@eN` ref cache, resets `uiautomator2` handle |
+| **UI Harness** | `android_snapshot` | Dumps UI hierarchy into compact `@e1..@eN` nodes (`<= 60` nodes, default/empty fields omitted) + focus metadata |
+| | `android_act` | Safety-checked `tap`, `type` (strict ASCII), `swipe`, `back`, `launch`, `force_stop`; invalidates `@eN` cache |
+| | `android_assert` | Polls UI for target text/`resource_id` while watching `logcat` for `FATAL EXCEPTION` / `ANR` (`CRASH_DETECTED`) |
+| | `android_logs` | Capped (`<= 80` lines, `<= 240` chars/line) package `logcat` with post-crash fallback when `pidof` is empty |
+| | `android_screenshot` | Resizes `screencap` via Pillow to `<= 720px` JPEG (`0o600` in `/tmp/tailscale_adb_mcp/`), returns file metadata only |
+| **Files & APK** | `android_install` | Parses binary `AndroidManifest.xml` in pure Python (no `aapt2`), checks allowlist/denylist, runs `adb install -r` |
+| | `android_push` | Pushes a local file strictly inside `TAILSCALE_ADB_ALLOWLIST_PUSH_DIRS` (blocks `..`, symlinks, shell metachars) |
+| **Doctor (RO)** | `android_doctor_battery` | Level %, SOH %, cycle count, temperature °C, voltage mV, charging/health, full vs design capacity |
+| | `android_doctor_radio` | Anonymized LTE/NR metrics (bands, EARFCN, bandwidth, RSRP/RSRQ/SINR, CA) with Android 16 `mCellInfo=[]` fallback |
+| | `android_doctor_system` | Uptime, RAM/ZRAM, top `<= 10` processes by PSS, thermal zones (`<= 12`), `/data` storage |
+
+## Quick Start
+
+### 1. Install
 
 ```bash
-uv sync --extra dev          # base + dev tools (uiautomator2 not required)
-uv sync --extra dev --extra u2  # optional Phase 3 uiautomator2 backend
+git clone https://github.com/razin-core/tailscale-adb-mcp.git
+cd tailscale-adb-mcp
+uv sync --extra dev             # Core + offline test suite (no uiautomator2 required)
+uv sync --extra dev --extra u2  # Optional Phase 3 uiautomator2 backend
+```
+
+### 2. Configure MCP Client (`mcp_config.json`)
+
+All policy and device settings are injected via environment variables (no hardcoded IPs or serials):
+
+```json
+{
+  "mcpServers": {
+    "tailscale-adb-mcp": {
+      "command": "/path/to/tailscale-adb-mcp/.venv/bin/tailscale-adb-mcp",
+      "args": [],
+      "env": {
+        "TAILSCALE_ADB_DEVICE_HINT": "your-phone-tailscale-hostname",
+        "TAILSCALE_ADB_ALLOWLIST_PACKAGES": "com.example.yourapp",
+        "TAILSCALE_ADB_ALLOWLIST_PUSH_DIRS": "/sdcard/Download/AppConfigs",
+        "TAILSCALE_ADB_UI_BACKEND": "adb"
+      }
+    }
+  }
+}
+```
+
+### Environment Variables
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `TAILSCALE_ADB_ALLOWLIST_PACKAGES` | *(empty — fail-closed)* | Comma-separated packages allowed for UI actions, `launch`, `force_stop`, `install` |
+| `TAILSCALE_ADB_ALLOWLIST_PUSH_DIRS` | *(empty — fail-closed)* | Comma-separated remote directories allowed for `android_push` |
+| `TAILSCALE_ADB_DEVICE_HINT` | `""` | Tailscale node hostname for dynamic IP lookup |
+| `TAILSCALE_ADB_SNAPSHOT_TTL_SEC` | `20` | Expiry TTL for `@eN` UI node references |
+| `TAILSCALE_ADB_TOP_BAR_GUARD_PX` | `140` | Blocks taps/swipes in the heads-up notification zone unless `allow_top_bar=True` |
+| `TAILSCALE_ADB_UI_BACKEND` | `adb` | `adb` (zero phone deps) or `uiautomator2` (live viewfinders / non-focusable overlays) |
+
+## Verification & Testing
+
+- **Offline unit suite (CI):** `120` tests running 100% offline against `FakeAdbRunner` and anonymized Android 16 fixtures (zero device required).
+- **Live smoke test:** verified over Tailscale on Android 16 (`@pytest.mark.live`, excluded from CI).
+
+```bash
 uv run ruff check .
 uv run pytest -m "not live" -v
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

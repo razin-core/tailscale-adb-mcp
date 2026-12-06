@@ -7,6 +7,7 @@ name = "tailscale-adb-mcp"
 version = "0.1.0"
 description = "Safe local MCP server for Android UI automation and diagnostics over Tailscale ADB"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.12"
 dependencies = [
     "mcp>=2.0.0",
