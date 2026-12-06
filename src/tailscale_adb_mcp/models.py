@@ -1,4 +1,4 @@
-"""Pydantic v2 input/output contracts for all Phase 1 MCP tools."""
+"""Pydantic v2 input/output contracts for Phase 1 & Phase 2 MCP tools."""
 
 from __future__ import annotations
 
@@ -101,4 +101,70 @@ class PushResult(BaseModel):
     local_path: str | None = None
     remote_path: str | None = None
     bytes_transferred: int | None = None
+    error: ToolError | None = None
+
+
+class BatteryReport(BaseModel):
+    ok: bool
+    level_percent: int | None = None
+    state_of_health_percent: int | None = None
+    cycle_count: int | None = None
+    temperature_c: float | None = None
+    voltage_mv: int | None = None
+    status: str | None = None
+    plugged: str | None = None
+    health: str | None = None
+    full_capacity_mah: int | None = None
+    design_capacity_mah: int | None = None
+    present: bool | None = None
+    error: ToolError | None = None
+
+
+class RadioReport(BaseModel):
+    ok: bool
+    registered: bool | None = None
+    network_type: str | None = None
+    bands: list[int] = Field(default_factory=list)
+    earfcn: int | None = None
+    bandwidth_khz: int | None = None
+    rsrp_dbm: int | None = None
+    rsrq_db: int | None = None
+    sinr_db: int | None = None
+    signal_level: int | None = None
+    carrier_aggregation: bool | None = None
+    error: ToolError | None = None
+
+
+class ProcessMemoryEntry(BaseModel):
+    name: str
+    pid: int | None = None
+    pss_mb: float
+
+
+class ThermalZoneEntry(BaseModel):
+    name: str
+    type: str | None = None
+    value_c: float
+    status: int | None = None
+
+
+class StorageInfo(BaseModel):
+    mount_point: str = "/data"
+    total_gb: float | None = None
+    used_gb: float | None = None
+    available_gb: float | None = None
+    use_percent: int | None = None
+
+
+class SystemReport(BaseModel):
+    ok: bool
+    uptime: str | None = None
+    ram_total_mb: float | None = None
+    ram_available_mb: float | None = None
+    ram_used_mb: float | None = None
+    zram_total_mb: float | None = None
+    zram_used_mb: float | None = None
+    top_processes: list[ProcessMemoryEntry] = Field(default_factory=list)
+    thermal_zones: list[ThermalZoneEntry] = Field(default_factory=list)
+    data_storage: StorageInfo | None = None
     error: ToolError | None = None

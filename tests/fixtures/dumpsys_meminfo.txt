@@ -1,0 +1,20 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 184320000 Realtime: 294810000
+
+Total PSS by process:
+    312,480K: system (pid 1812)
+    248,320K: com.android.systemui (pid 2410)
+    194,560K: com.example.gcam (pid 9821 / activities)
+    162,100K: com.example.testapp (pid 10432 / activities)
+    128,000K: surfaceflinger (pid 912)
+    112,640K: com.google.android.gms (pid 3102)
+     96,256K: com.android.launcher3 (pid 2790)
+     84,992K: media.codec (pid 1154)
+     76,800K: com.android.bluetooth (pid 2601)
+     68,608K: com.example.overlay (pid 11200 / activities)
+     54,272K: com.example.extra1 (pid 11400)
+     49,152K: com.example.extra2 (pid 11500)
+
+Total PSS by OOM adjustment:
+    600,000K: Native
+Total RAM: 11,468,800K

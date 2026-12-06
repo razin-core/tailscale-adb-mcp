@@ -1,0 +1,9 @@
+last known state:
+Phone Id=0
+  mCallState=0
+  mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), mChannelNumber=1850, mCellBandwidths=[20000, 10000], mOperatorAlphaLong=TEST_CARRIER, mOperatorAlphaShort=TEST, isManualNetworkSelection=false(automatic), getRilVoiceRadioTechnology=14(LTE), getRilDataRadioTechnology=14(LTE), mCssIndicator=false, isUsingCarrierAggregation=true}
+  mDeviceId=000000000000001
+  mSubscriberId=001010000000001
+  mLine1Number=+000000000000
+  mIccId=89000000000000000000
+  mCellInfo=[CellInfoLte:{mRegistered=YES mTimeStamp=123456789000ns mCellConnectionStatus=1 CellIdentityLte:{ mCi=999991 mPci=123 mTac=45678 mEarfcn=1850 mBands=[3] mBandwidth=20000 mMcc=001 mMnc=01 mAlphaLong=TEST_CARRIER mAlphaShort=TEST } CellSignalStrengthLte: rssi=-61 rsrp=-91 rsrq=-9 rssnr=16 cqiTableIndex=0 cqi=12 ta=2 level=4 parametersUseForLevel=0}, CellInfoLte:{mRegistered=YES mTimeStamp=123456789000ns mCellConnectionStatus=2 CellIdentityLte:{ mCi=999992 mPci=124 mTac=45678 mEarfcn=3100 mBands=[7] mBandwidth=10000 mMcc=001 mMnc=01 } CellSignalStrengthLte: rssi=-68 rsrp=-98 rsrq=-11 rssnr=12 cqiTableIndex=0 cqi=10 ta=2147483647 level=3}, CellInfoLte:{mRegistered=NO mTimeStamp=123456789000ns mCellConnectionStatus=0 CellIdentityLte:{ mCi=2147483647 mPci=210 mTac=2147483647 mEarfcn=6300 mBands=[20] mBandwidth=2147483647 } CellSignalStrengthLte: rssi=-79 rsrp=-112 rsrq=-14 rssnr=2147483647 level=1}]

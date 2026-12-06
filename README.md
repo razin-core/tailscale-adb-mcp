@@ -17,6 +17,7 @@ Local Python MCP server (`FastMCP` / stdio, Pydantic v2) for safe Android UI aut
   - `android_logs` (with post-crash fallback when process has exited)
   - `android_screenshot` (Pillow JPEG saved to `/tmp/tailscale_adb_mcp/`, max width `720px`, no base64)
   - `android_install`, `android_push`
+  - **Phase 2 (`adb-doctor`, read-only):** `android_doctor_battery`, `android_doctor_radio`, `android_doctor_system`
 
 ## Configuration
 

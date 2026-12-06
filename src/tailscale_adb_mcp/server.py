@@ -1,10 +1,15 @@
-"""MCP stdio server entrypoint and Phase 1 tool registration."""
+"""MCP stdio server entrypoint and Phase 1 + Phase 2 tool registration."""
 
 from __future__ import annotations
 
 from mcp.server.mcpserver import MCPServer
 
 from tailscale_adb_mcp.config import Settings
+from tailscale_adb_mcp.doctor import (
+    get_battery_report,
+    get_radio_report,
+    get_system_report,
+)
 from tailscale_adb_mcp.errors import McpToolError
 from tailscale_adb_mcp.harness.actions import AndroidHarness
 from tailscale_adb_mcp.harness.backend import AdbUiAutomatorBackend, UiBackend
@@ -14,14 +19,17 @@ from tailscale_adb_mcp.models import (
     ActionType,
     ActResult,
     AssertResult,
+    BatteryReport,
     ConnectResult,
     DisconnectResult,
     InstallResult,
     LogLevel,
     LogsResult,
     PushResult,
+    RadioReport,
     ScreenshotResult,
     SnapshotResult,
+    SystemReport,
 )
 from tailscale_adb_mcp.transport.runner import AdbRunner, SubprocessAdbRunner
 from tailscale_adb_mcp.transport.tailscale import connect_device, disconnect_device
@@ -178,6 +186,30 @@ def create_server(
             )
         except McpToolError as exc:
             return PushResult(ok=False, error=exc.error)
+
+    @mcp.tool()
+    async def android_doctor_battery() -> BatteryReport:
+        """Read-only battery diagnostics (level, SOH, cycles, temp, voltage, charging state)."""
+        try:
+            return await get_battery_report(adb_runner)
+        except McpToolError as exc:
+            return BatteryReport(ok=False, error=exc.error)
+
+    @mcp.tool()
+    async def android_doctor_radio() -> RadioReport:
+        """Read-only anonymized cellular radio diagnostics (bands, RSRP/RSRQ/SINR, CA)."""
+        try:
+            return await get_radio_report(adb_runner)
+        except McpToolError as exc:
+            return RadioReport(ok=False, error=exc.error)
+
+    @mcp.tool()
+    async def android_doctor_system(top_n: int = 10) -> SystemReport:
+        """Read-only system health report (RAM/ZRAM, top <=10 PSS processes, thermals, /data)."""
+        try:
+            return await get_system_report(adb_runner, top_n=top_n)
+        except McpToolError as exc:
+            return SystemReport(ok=False, error=exc.error)
 
     return mcp
 
