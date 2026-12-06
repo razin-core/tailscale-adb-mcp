@@ -49,10 +49,23 @@ _MAX_SAVED_SCREENSHOTS = 20
 _CRASH_MARKERS = ("FATAL EXCEPTION", "ANR in ")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_BEARER_SECRET_RE = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._\-~+/]+=*")
+_JWT_SECRET_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
+_KV_SECRET_RE = re.compile(
+    r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token"
+    r"|password|passwd|secret)(\s*[:=]\s*)([^\s,;\"'&]+)"
+)
+
+
+def _redact_log_secrets(text: str) -> str:
+    redacted = _BEARER_SECRET_RE.sub(r"\1[REDACTED]", text)
+    redacted = _JWT_SECRET_RE.sub("[REDACTED_JWT]", redacted)
+    return _KV_SECRET_RE.sub(r"\1\2[REDACTED]", redacted)
 
 
 def _truncate_log_line(line: str) -> str:
     cleaned = _CTRL_RE.sub("", _ANSI_RE.sub("", line.rstrip("\r\n")))
+    cleaned = _redact_log_secrets(cleaned)
     if len(cleaned) <= _MAX_LOG_LINE_CHARS:
         return cleaned
     return cleaned[: _MAX_LOG_LINE_CHARS - 3] + "..."

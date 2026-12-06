@@ -534,3 +534,72 @@ async def test_screenshot_rotates_old_files_keeping_newest_20(
     assert Path(res.file_path) in remaining
     assert (out_dir / "screen_1000.jpg") not in remaining
     assert (out_dir / "screen_1005.jpg") not in remaining
+
+
+async def test_logs_redacts_bearer_jwt_and_kv_secrets(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    fake_jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6y"
+    sample_logs = "\n".join(
+        [
+            "12-06 12:00:00 W Http: Authorization: Bearer super_secret_token_123==",
+            f"12-06 12:00:01 W Auth: jwt={fake_jwt}",
+            "12-06 12:00:02 W Cfg: api_key=sk_live_999&password=myPass123&mode=prod",
+            "12-06 12:00:03 W App: normal log line without secrets",
+        ]
+    )
+    fake_runner.on_run(
+        lambda args: args == ("shell", "pidof", "-s", "com.example.testapp"),
+        AdbResult(0, "4321\n", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "logcat", "-d") and "--pid=4321" in args,
+        AdbResult(0, sample_logs, ""),
+    )
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    res = await harness.logs(package="com.example.testapp", max_lines=10)
+    assert res.ok is True
+    joined = "\n".join(res.lines)
+    assert "super_secret_token_123" not in joined
+    assert fake_jwt not in joined
+    assert "sk_live_999" not in joined
+    assert "myPass123" not in joined
+    assert "Bearer [REDACTED]" in joined
+    assert "[REDACTED_JWT]" in joined
+    assert "api_key=[REDACTED]" in joined
+    assert "password=[REDACTED]" in joined
+    assert "mode=prod" in joined
+    assert "normal log line without secrets" in joined
+
+
+async def test_assert_ui_crash_excerpt_redacts_secrets(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    crash_log = (
+        "12-06 12:00:05 E AndroidRuntime: FATAL EXCEPTION: main\n"
+        "12-06 12:00:05 E AndroidRuntime: Process: com.example.testapp, PID: 4321\n"
+        "12-06 12:00:05 E AndroidRuntime: RuntimeException: "
+        "Authorization: Bearer crash_token_xyz access_token=tok_abc999\n"
+    )
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "logcat", "-d"),
+        AdbResult(0, crash_log, ""),
+    )
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    res = await harness.assert_ui(text="Ready", package="com.example.testapp", timeout_sec=1.0)
+    assert res.ok is False
+    assert res.error is not None
+    assert res.error.code == ErrorCode.CRASH_DETECTED
+    excerpt = str(res.error.details["trace_excerpt"])
+    assert "crash_token_xyz" not in excerpt
+    assert "tok_abc999" not in excerpt
+    assert "Bearer [REDACTED]" in excerpt
+    assert "access_token=[REDACTED]" in excerpt

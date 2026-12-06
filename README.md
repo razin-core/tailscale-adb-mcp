@@ -32,6 +32,13 @@ flowchart TD
 - **No stale taps or raw dumps:** `@eN` refs expire after `20s` and invalidate immediately after every `act`; `android_logs` uses `logcat -T` + `<= 80` lines; `android_screenshot` writes `<= 720px` `0o600` JPEGs to disk (no base64).
 - **Pure-Python APK & path checks:** bounded binary `AndroidManifest.xml` verification before `adb install -r` (no `aapt2`), strict allowlisted POSIX path normalization, and local/remote symlink + `realpath` checks for `android_push`.
 
+### Threat Model & Limitations
+
+- **Trust boundary:** the local host, Tailscale ACLs, and active ADB session form the trusted perimeter; `tailscale-adb-mcp` protects the phone from LLM agent mistakes, hallucinations, and prompt injection, but does not replace host hardening or Tailnet ACLs.
+- **Physical TOCTOU limit:** `_action_lock`, `RefCache` focus binding, and post-tap focus re-verification in `type` eliminate software races, but a physical window (~20–50 ms) between `dumpsys window` and `adb shell input tap` is inherent to the ADB protocol.
+- **Display density (`TAILSCALE_ADB_TOP_BAR_GUARD_PX`):** default `140` targets FHD+ (~1080p); lower to `~90` on 720p screens or raise to `~190` on QHD+ (1440p).
+- **Context privacy:** screenshots stay on local disk (`0o600`, no base64 in LLM context), radio diagnostics omit IMEI/IMSI/CellID, and `logcat` lines automatically redact Bearer tokens, JWTs, and `api_key=` / `password=` / `secret=` values.
+
 ## MCP Tools (12 Total)
 
 | Category | Tool | What It Does |
@@ -94,7 +101,7 @@ All policy and device settings are injected via environment variables (no hardco
 
 ## Verification & Testing
 
-- **Offline unit suite (CI):** `149` tests running 100% offline against `FakeAdbRunner` and anonymized Android 16 fixtures (zero device required).
+- **Offline unit suite (CI):** `151` tests running 100% offline against `FakeAdbRunner` and anonymized Android 16 fixtures (zero device required).
 - **Live smoke test:** verified over Tailscale on Android 16 (`@pytest.mark.live`, excluded from CI).
 
 ```bash
