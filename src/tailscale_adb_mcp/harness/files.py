@@ -101,11 +101,7 @@ async def push_file(
 
     remote_parent = posixpath.dirname(normalized_remote)
     realpath_res = await runner.run(["shell", "realpath", remote_parent], timeout=5.0)
-    if realpath_res.returncode == 0:
-        resolved_lines = [line.strip() for line in realpath_res.stdout.splitlines() if line.strip()]
-        if resolved_lines:
-            validate_canonical_push_parent(resolved_lines[0], settings.allowlist_push_dirs)
-    else:
+    if realpath_res.returncode != 0:
         rp_err = f"{realpath_res.stdout}\n{realpath_res.stderr}".strip().lower()
         if "offline" in rp_err or "device not found" in rp_err:
             err_detail = realpath_res.stderr or realpath_res.stdout
@@ -114,6 +110,20 @@ async def push_file(
                 f"Device offline during remote path check: {err_detail}",
                 hint="Reconnect using android_connect(port=<port>).",
             )
+        raise McpToolError(
+            ErrorCode.PATH_NOT_ALLOWED,
+            f"Remote parent directory '{remote_parent}' does not exist or could not be resolved.",
+            details={"remote_parent": remote_parent},
+        )
+
+    resolved_lines = [line.strip() for line in realpath_res.stdout.splitlines() if line.strip()]
+    if not resolved_lines:
+        raise McpToolError(
+            ErrorCode.PATH_NOT_ALLOWED,
+            f"Remote parent directory '{remote_parent}' does not exist or could not be resolved.",
+            details={"remote_parent": remote_parent},
+        )
+    validate_canonical_push_parent(resolved_lines[0], settings.allowlist_push_dirs)
 
     res = await runner.run(["push", str(src), normalized_remote], timeout=30.0)
     combined = f"{res.stdout}\n{res.stderr}".strip()

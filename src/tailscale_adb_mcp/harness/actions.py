@@ -49,18 +49,25 @@ _MAX_SAVED_SCREENSHOTS = 20
 _CRASH_MARKERS = ("FATAL EXCEPTION", "ANR in ")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_BEARER_SECRET_RE = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._\-~+/]+=*")
+_BEARER_SECRET_RE = re.compile(r"(?i)\b((?:Bearer|Basic)\s+)[A-Za-z0-9._\-~+/]+=*")
 _JWT_SECRET_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
+_SENSITIVE_FIELDS_PATTERN = (
+    r"api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token"
+    r"|client[_-]?secret|password|passwd|secret"
+)
+_QUOTED_KV_SECRET_RE = re.compile(
+    rf'(?i)(["\']?\b(?:{_SENSITIVE_FIELDS_PATTERN})\b["\']?\s*[:=]\s*)(["\'])([^"\']+)\2'
+)
 _KV_SECRET_RE = re.compile(
-    r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token"
-    r"|password|passwd|secret)(\s*[:=]\s*)([^\s,;\"'&]+)"
+    rf'(?i)(\b(?:{_SENSITIVE_FIELDS_PATTERN})\b\s*[:=]\s*)([^\s,;\"\'&}}\]]+)'
 )
 
 
 def _redact_log_secrets(text: str) -> str:
     redacted = _BEARER_SECRET_RE.sub(r"\1[REDACTED]", text)
     redacted = _JWT_SECRET_RE.sub("[REDACTED_JWT]", redacted)
-    return _KV_SECRET_RE.sub(r"\1\2[REDACTED]", redacted)
+    redacted = _QUOTED_KV_SECRET_RE.sub(r"\1\2[REDACTED]\2", redacted)
+    return _KV_SECRET_RE.sub(r"\1[REDACTED]", redacted)
 
 
 def _truncate_log_line(line: str) -> str:

@@ -603,3 +603,51 @@ async def test_assert_ui_crash_excerpt_redacts_secrets(
     assert "tok_abc999" not in excerpt
     assert "Bearer [REDACTED]" in excerpt
     assert "access_token=[REDACTED]" in excerpt
+
+
+async def test_logs_redacts_json_camelcase_and_basic_auth(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    sample_logs = "\n".join(
+        [
+            '12-06 12:00:00 W Auth: {"password": "my_secret_value"}',
+            '12-06 12:00:01 W Auth: {"credentials": {"password": "nested_secret"}}',
+            '12-06 12:00:02 W Auth: {"access_token": "abc123", "apiKey": "key_xyz"}',
+            "12-06 12:00:03 W Http: Authorization: Basic dXNlcjpwYXNz",
+            "12-06 12:00:04 W OAuth: client_secret=xyz123&ok=1 refreshToken=tok_999",
+        ]
+    )
+    fake_runner.on_run(
+        lambda args: args == ("shell", "pidof", "-s", "com.example.testapp"),
+        AdbResult(0, "4321\n", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "logcat", "-d") and "--pid=4321" in args,
+        AdbResult(0, sample_logs, ""),
+    )
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    res = await harness.logs(package="com.example.testapp", max_lines=10)
+    assert res.ok is True
+    joined = "\n".join(res.lines)
+    leaked_values = (
+        "my_secret_value",
+        "nested_secret",
+        "abc123",
+        "key_xyz",
+        "dXNlcjpwYXNz",
+        "xyz123",
+        "tok_999",
+    )
+    for leaked in leaked_values:
+        assert leaked not in joined
+    assert '{"password": "[REDACTED]"}' in joined
+    assert '{"credentials": {"password": "[REDACTED]"}}' in joined
+    assert '"access_token": "[REDACTED]"' in joined
+    assert '"apiKey": "[REDACTED]"' in joined
+    assert "Basic [REDACTED]" in joined
+    assert "client_secret=[REDACTED]&ok=1" in joined
+    assert "refreshToken=[REDACTED]" in joined

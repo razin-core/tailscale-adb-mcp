@@ -219,3 +219,38 @@ async def test_push_file_allows_sdcard_alias_nested_subdir(
     )
     assert res.ok is True
     assert res.remote_path == "/sdcard/Download/GCam/sub/gcam.xml"
+
+
+@pytest.mark.parametrize(
+    "realpath_result",
+    [
+        AdbResult(1, "", "realpath: /sdcard/Download/GCam/missing: No such file or directory"),
+        AdbResult(0, "\n", ""),
+    ],
+)
+async def test_push_file_realpath_failure_fails_closed(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+    tmp_path: Path,
+    realpath_result: AdbResult,
+) -> None:
+    cfg_file = tmp_path / "gcam.xml"
+    cfg_file.write_text("<map/>", encoding="utf-8")
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "test", "-L"),
+        AdbResult(1, "", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args[:2] == ("shell", "realpath"),
+        realpath_result,
+    )
+
+    with pytest.raises(McpToolError) as exc_info:
+        await push_file(
+            fake_runner,
+            default_settings,
+            local_path=str(cfg_file),
+            remote_path="/sdcard/Download/GCam/missing/gcam.xml",
+        )
+    assert exc_info.value.error.code == ErrorCode.PATH_NOT_ALLOWED
+    assert not any(c[1][0] == "push" for c in fake_runner.calls)
