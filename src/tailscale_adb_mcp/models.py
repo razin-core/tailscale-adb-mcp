@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from tailscale_adb_mcp.errors import ToolError
 
@@ -23,6 +23,16 @@ class UiNode(BaseModel):
     clickable: bool = False
     editable: bool = False
     checked: bool = False
+
+    @model_serializer(mode="wrap")
+    def _serialize_compact(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Omit empty strings and False flags to keep snapshot payloads compact for LLMs."""
+        data = handler(self)
+        return {
+            key: val
+            for key, val in data.items()
+            if key in {"ref", "role", "bounds", "center"} or (val != "" and val is not False)
+        }
 
 
 class ConnectResult(BaseModel):

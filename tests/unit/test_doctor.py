@@ -143,6 +143,30 @@ def test_radio_parser_nr_and_sentinel_unavailable_values() -> None:
     assert report.carrier_aggregation is False
 
 
+def test_radio_parser_android16_empty_cellinfo_fallback() -> None:
+    android16_dump = (
+        "mServiceState={mVoiceRegState=1(OUT_OF_SERVICE), mDataRegState=1(OUT_OF_SERVICE), "
+        "mChannelNumber=-1, mCellBandwidths=[]}\n"
+        "mCellInfo=[]\n"
+        "mServiceState={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), "
+        "mChannelNumber=3025, mCellBandwidths=[15000, 20000, 20000]}\n"
+        "mSignalStrength=SignalStrength:{mLte=CellSignalStrengthLte: rssi=-65 rsrp=-95 "
+        "rsrq=-11 rssnr=14 cqiTableIndex=2147483647 level=4,mNr=CellSignalStrengthNr: "
+        "ssRsrp=2147483647 ssRsrq=2147483647 ssSinr=2147483647 level=0}"
+    )
+    report = parse_telephony_radio(android16_dump)
+    assert report.ok is True
+    assert report.registered is True
+    assert report.network_type == "LTE"
+    assert report.earfcn == 3025
+    assert report.bandwidth_khz == 15000
+    assert report.rsrp_dbm == -95
+    assert report.rsrq_db == -11
+    assert report.sinr_db == 14
+    assert report.signal_level == 4
+    assert report.carrier_aggregation is True
+
+
 def test_radio_parser_unregistered_and_empty() -> None:
     unreg = "mCellInfo=[CellInfoLte:{mRegistered=NO CellIdentityLte:{ mEarfcn=1850 mBands=[3] }}]"
     report = parse_telephony_radio(unreg)

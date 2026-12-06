@@ -15,11 +15,13 @@ _BANDS_RE = re.compile(r"\bmBands=\[([^\]]*)\]")
 _EARFCN_RE = re.compile(r"\b(?:mEarfcn|mNrarfcn)=(-?\d+)")
 _BANDWIDTH_RE = re.compile(r"\bmBandwidth=(-?\d+)")
 _CELL_BANDWIDTHS_RE = re.compile(r"\bmCellBandwidths=\[([^\]]*)\]")
+_CHANNEL_NUM_RE = re.compile(r"\bmChannelNumber=(-?\d+)")
 _RSRP_RE = re.compile(r"\b(?:ssRsrp|rsrp)=(-?\d+)")
 _RSRQ_RE = re.compile(r"\b(?:ssRsrq|rsrq)=(-?\d+)")
 _SINR_RE = re.compile(r"\b(?:ssSinr|rssnr)=(-?\d+)")
 _LEVEL_RE = re.compile(r"\blevel=(-?\d+)")
 _CA_RE = re.compile(r"\bisUsingCarrierAggregation=(true|false)\b", re.IGNORECASE)
+_SIGNAL_BLOCK_RE = re.compile(r"CellSignalStrength(Lte|Nr):([^,}]*)")
 
 
 def _valid_int(raw: str | None) -> int | None:
@@ -114,13 +116,49 @@ def parse_telephony_radio(output: str) -> RadioReport:
         if lvl is not None and 0 <= lvl <= 5:
             signal_level = lvl
 
-    # Fallback bandwidth from mServiceState mCellBandwidths=[20000, 10000]
+    # Fallback for Android 16+ where mCellInfo=[] but mServiceState/mSignalStrength are populated.
+    in_service_lines = [
+        line
+        for line in output.splitlines()
+        if "mServiceState=" in line and "IN_SERVICE" in line
+    ]
+    if registered is None:
+        if in_service_lines:
+            registered = True
+        elif "OUT_OF_SERVICE" in output:
+            registered = False
+
+    if not registered_blocks:
+        if in_service_lines and earfcn is None:
+            for line in in_service_lines:
+                ch = _first_match_int(_CHANNEL_NUM_RE, line)
+                if ch is not None and ch > 0:
+                    earfcn = ch
+                    break
+
+        for sig_match in _SIGNAL_BLOCK_RE.finditer(output):
+            sig_tech = sig_match.group(1).upper()
+            sig_body = sig_match.group(2)
+            cand_rsrp = _first_match_int(_RSRP_RE, sig_body)
+            if cand_rsrp is None:
+                continue
+            network_type = sig_tech
+            rsrp_dbm = cand_rsrp
+            rsrq_db = _first_match_int(_RSRQ_RE, sig_body)
+            sinr_db = _first_match_int(_SINR_RE, sig_body)
+            lvl = _first_match_int(_LEVEL_RE, sig_body)
+            if lvl is not None and 0 <= lvl <= 5:
+                signal_level = lvl
+            break
+
+    # Fallback bandwidth from mServiceState mCellBandwidths (prefer longest non-empty list).
     bw_list: list[int] = []
-    cbw_match = _CELL_BANDWIDTHS_RE.search(output)
-    if cbw_match:
-        bw_list = _parse_int_list(cbw_match.group(1))
-        if bandwidth_khz is None and bw_list:
-            bandwidth_khz = bw_list[0]
+    for cbw_match in _CELL_BANDWIDTHS_RE.finditer(output):
+        parsed_bw = _parse_int_list(cbw_match.group(1))
+        if len(parsed_bw) > len(bw_list):
+            bw_list = parsed_bw
+    if bandwidth_khz is None and bw_list:
+        bandwidth_khz = bw_list[0]
 
     carrier_aggregation: bool | None = None
     ca_matches = _CA_RE.findall(output)
