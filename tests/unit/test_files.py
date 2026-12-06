@@ -69,6 +69,14 @@ async def test_push_file_allowed_succeeds(
     cfg_file = tmp_path / "gcam.xml"
     cfg_file.write_text("<map/>", encoding="utf-8")
     fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "test", "-L"),
+        AdbResult(1, "", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args[:2] == ("shell", "realpath"),
+        AdbResult(0, "/storage/emulated/0/Download/GCam\n", ""),
+    )
+    fake_runner.on_run(
         lambda args: args[0] == "push",
         AdbResult(0, "1 file pushed\n", ""),
     )
@@ -101,3 +109,113 @@ async def test_push_file_traversal_blocked(
         )
     assert exc_info.value.error.code == ErrorCode.PATH_NOT_ALLOWED
     assert fake_runner.calls == []
+
+
+async def test_push_file_rejects_local_symlink(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "secret.txt"
+    target.write_text("secret", encoding="utf-8")
+    link = tmp_path / "link.xml"
+    link.symlink_to(target)
+
+    with pytest.raises(McpToolError) as exc_info:
+        await push_file(
+            fake_runner,
+            default_settings,
+            local_path=str(link),
+            remote_path="/sdcard/Download/GCam/link.xml",
+        )
+    assert exc_info.value.error.code == ErrorCode.PATH_NOT_ALLOWED
+    assert fake_runner.calls == []
+
+
+async def test_push_file_rejects_remote_symlink(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    cfg_file = tmp_path / "gcam.xml"
+    cfg_file.write_text("<map/>", encoding="utf-8")
+    fake_runner.on_run(
+        lambda args: args == ("shell", "test", "-L", "/sdcard/Download/GCam/gcam.xml"),
+        AdbResult(0, "", ""),
+    )
+
+    with pytest.raises(McpToolError) as exc_info:
+        await push_file(
+            fake_runner,
+            default_settings,
+            local_path=str(cfg_file),
+            remote_path="/sdcard/Download/GCam/gcam.xml",
+        )
+    assert exc_info.value.error.code == ErrorCode.PATH_NOT_ALLOWED
+    assert not any(c[1][0] == "push" for c in fake_runner.calls)
+
+
+@pytest.mark.parametrize(
+    "escaped_parent",
+    [
+        "/data/local/tmp",
+        "/storage/emulated/0/Download/GCamEvil",
+        "/etc",
+    ],
+)
+async def test_push_file_rejects_remote_parent_realpath_escape(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+    tmp_path: Path,
+    escaped_parent: str,
+) -> None:
+    cfg_file = tmp_path / "gcam.xml"
+    cfg_file.write_text("<map/>", encoding="utf-8")
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "test", "-L"),
+        AdbResult(1, "", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args[:2] == ("shell", "realpath"),
+        AdbResult(0, f"{escaped_parent}\n", ""),
+    )
+
+    with pytest.raises(McpToolError) as exc_info:
+        await push_file(
+            fake_runner,
+            default_settings,
+            local_path=str(cfg_file),
+            remote_path="/sdcard/Download/GCam/sub/gcam.xml",
+        )
+    assert exc_info.value.error.code == ErrorCode.PATH_NOT_ALLOWED
+    assert not any(c[1][0] == "push" for c in fake_runner.calls)
+
+
+async def test_push_file_allows_sdcard_alias_nested_subdir(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    cfg_file = tmp_path / "gcam.xml"
+    cfg_file.write_text("<map/>", encoding="utf-8")
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "test", "-L"),
+        AdbResult(1, "", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args == ("shell", "realpath", "/sdcard/Download/GCam/sub"),
+        AdbResult(0, "/storage/emulated/0/Download/GCam/sub\n", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args[0] == "push",
+        AdbResult(0, "1 file pushed\n", ""),
+    )
+
+    res = await push_file(
+        fake_runner,
+        default_settings,
+        local_path=str(cfg_file),
+        remote_path="/sdcard/Download/GCam/sub/gcam.xml",
+    )
+    assert res.ok is True
+    assert res.remote_path == "/sdcard/Download/GCam/sub/gcam.xml"

@@ -1,4 +1,4 @@
-"""MCP stdio server entrypoint and Phase 1 + Phase 2 tool registration."""
+"""MCP stdio server entrypoint and Android tool registration."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def create_server(
     backend: UiBackend | None = None,
     ref_cache: RefCache | None = None,
 ) -> MCPServer:
-    """Create and configure the MCP server with all Phase 1 Android tools."""
+    """Create and configure the MCP server with all Android automation and doctor tools."""
     cfg = settings or Settings()
     adb_runner = runner or SubprocessAdbRunner(adb_binary=cfg.adb_binary)
     ui_backend = backend or create_ui_backend(cfg, adb_runner)

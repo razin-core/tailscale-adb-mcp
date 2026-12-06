@@ -30,7 +30,7 @@ flowchart TD
 - **Two-tier package policy:** hardcoded `DENYLIST_PACKAGES` (non-overridable) + mandatory `TAILSCALE_ADB_ALLOWLIST_PACKAGES` (empty = all UI/install actions blocked).
 - **Focus & heads-up guards:** `FOREGROUND_MISMATCH` scoped to `Display #0` (`dumpsys window displays`), controlled exceptions for `permissioncontroller` and IME `type`, plus `TOP_BAR_GUARD_PX` (`y < 140px`) on both tap and swipe endpoints.
 - **No stale taps or raw dumps:** `@eN` refs expire after `20s` and invalidate immediately after every `act`; `android_logs` uses `logcat -T` + `<= 80` lines; `android_screenshot` writes `<= 720px` `0o600` JPEGs to disk (no base64).
-- **Pure-Python APK & path checks:** binary `AndroidManifest.xml` verification before `adb install -r` (no `aapt2`) and strict allowlisted POSIX path normalization for `android_push`.
+- **Pure-Python APK & path checks:** bounded binary `AndroidManifest.xml` verification before `adb install -r` (no `aapt2`), strict allowlisted POSIX path normalization, and local/remote symlink + `realpath` checks for `android_push`.
 
 ## MCP Tools (12 Total)
 
@@ -94,7 +94,7 @@ All policy and device settings are injected via environment variables (no hardco
 
 ## Verification & Testing
 
-- **Offline unit suite (CI):** `126` tests running 100% offline against `FakeAdbRunner` and anonymized Android 16 fixtures (zero device required).
+- **Offline unit suite (CI):** `149` tests running 100% offline against `FakeAdbRunner` and anonymized Android 16 fixtures (zero device required).
 - **Live smoke test:** verified over Tailscale on Android 16 (`@pytest.mark.live`, excluded from CI).
 
 ```bash

@@ -1,4 +1,4 @@
-"""UiBackend Protocol and Phase 1 AdbUiAutomatorBackend implementation."""
+"""UiBackend Protocol and stock AdbUiAutomatorBackend implementation."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ _IDLE_ERROR_MARKER = "could not get idle state"
 
 @runtime_checkable
 class UiBackend(Protocol):
-    """Abstract UI automation backend (Phase 1: uiautomator CLI; Phase 3: uiautomator2)."""
+    """Abstract UI automation backend (stock uiautomator CLI or uiautomator2)."""
 
     async def dump_hierarchy(self) -> str: ...
 
@@ -45,7 +45,7 @@ class UiBackend(Protocol):
 
 
 class AdbUiAutomatorBackend:
-    """Phase 1 UI backend built on stock `adb` + `uiautomator dump` serialized via ui_lock."""
+    """UI backend built on stock `adb` + `uiautomator dump` serialized via ui_lock."""
 
     def __init__(self, runner: AdbRunner) -> None:
         self._runner = runner
@@ -57,7 +57,7 @@ class AdbUiAutomatorBackend:
                 "uiautomator could not get idle state on device.",
                 hint=(
                     "Screen has continuous animation or live camera viewfinder. "
-                    "Use android_screenshot() or upgrade to the Phase 3 uiautomator2 backend."
+                    "Use android_screenshot() or switch to the uiautomator2 backend."
                 ),
             )
 

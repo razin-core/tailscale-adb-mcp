@@ -1,4 +1,4 @@
-"""Phase 1 harness operations: snapshot, act, assert, logs, screenshot."""
+"""Android UI harness operations: snapshot, act, assert, logs, screenshot."""
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ _MAX_SCREENSHOT_WIDTH = 720
 _MIN_SCREENSHOT_WIDTH = 64
 _MIN_JPEG_QUALITY = 30
 _MAX_JPEG_QUALITY = 90
+_MAX_SAVED_SCREENSHOTS = 20
 _CRASH_MARKERS = ("FATAL EXCEPTION", "ANR in ")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -65,10 +66,31 @@ def _extract_crash_snippet(log_output: str, target_package: str | None = None) -
             snippet = lines[idx : idx + _MAX_CRASH_TRACE_LINES]
             if target_package is not None:
                 joined = "\n".join(snippet)
-                if target_package not in joined and "AndroidRuntime" not in joined:
+                if target_package not in joined:
                     continue
             return [_truncate_log_line(item) for item in snippet]
     return None
+
+
+def _rotate_screenshots(out_dir: Path, keep: int = _MAX_SAVED_SCREENSHOTS) -> None:
+    """Keep at most `keep` newest `screen_*.jpg` files in `out_dir`."""
+    files = list(out_dir.glob("screen_*.jpg"))
+    if len(files) <= keep:
+        return
+
+    def _sort_key(path: Path) -> tuple[int, str]:
+        try:
+            mtime_ns = path.stat().st_mtime_ns
+        except OSError:
+            mtime_ns = 0
+        return (mtime_ns, path.name)
+
+    files.sort(key=_sort_key, reverse=True)
+    for old_path in files[keep:]:
+        try:
+            old_path.unlink(missing_ok=True)
+        except OSError:
+            continue
 
 
 def _filter_post_crash_lines(raw_lines: list[str], package: str) -> list[str]:
@@ -88,7 +110,7 @@ def _filter_post_crash_lines(raw_lines: list[str], package: str) -> list[str]:
 
 
 class AndroidHarness:
-    """Coordinates UiBackend, Safety Layer, and RefCache for Phase 1 MCP tools."""
+    """Coordinates UiBackend, Safety Layer, and RefCache for Android UI MCP tools."""
 
     def __init__(
         self,
@@ -104,6 +126,7 @@ class AndroidHarness:
         self._settings = settings
         self._ref_cache = ref_cache
         self._sleep = sleep_fn or asyncio.sleep
+        self._action_lock = asyncio.Lock()
 
     async def snapshot(
         self,
@@ -111,51 +134,53 @@ class AndroidHarness:
         max_nodes: int = 60,
         include_non_interactive: bool = False,
     ) -> SnapshotResult:
-        fg = await get_foreground_state(self._runner)
-        raw_xml = await self._backend.dump_hierarchy()
-        nodes, screen_size = parse_ui_tree(
-            raw_xml,
-            max_nodes=max_nodes,
-            include_non_interactive=include_non_interactive,
-            enforce_cap=True,
-        )
-        snapshot_id, expires_at = self._ref_cache.store(
-            nodes,
-            ttl_sec=self._settings.snapshot_ttl_sec,
-        )
-
-        warning: str | None = None
-        if fg.current_focus_package != fg.focused_app_package and (
-            fg.has_overlay_window
-            or (
-                fg.focused_app_package is not None
-                and fg.focused_app_package in self._settings.allowlist_packages
+        async with self._action_lock:
+            fg = await get_foreground_state(self._runner)
+            raw_xml = await self._backend.dump_hierarchy()
+            nodes, screen_size = parse_ui_tree(
+                raw_xml,
+                max_nodes=max_nodes,
+                include_non_interactive=include_non_interactive,
+                enforce_cap=True,
             )
-        ):
-            warning = (
-                f"focus_package != expected_package "
-                f"({fg.current_focus_package} != {fg.focused_app_package}); "
-                "overlay or system window may be active."
-            )
-        elif (
-            fg.current_focus_package is None
-            or fg.current_focus_package not in self._settings.allowlist_packages
-        ):
-            warning = (
-                f"focus_package != expected_package: current focus "
-                f"'{fg.current_focus_package}' is not in allowlist; UI actions will be blocked."
+            snapshot_id, expires_at = self._ref_cache.store(
+                nodes,
+                ttl_sec=self._settings.snapshot_ttl_sec,
+                focus_package=fg.current_focus_package,
             )
 
-        return SnapshotResult(
-            ok=True,
-            snapshot_id=snapshot_id,
-            expires_at=expires_at,
-            current_focus_package=fg.current_focus_package,
-            focused_app_package=fg.focused_app_package,
-            screen_size=screen_size,
-            nodes=nodes,
-            warning=warning,
-        )
+            warning: str | None = None
+            if fg.current_focus_package != fg.focused_app_package and (
+                fg.has_overlay_window
+                or (
+                    fg.focused_app_package is not None
+                    and fg.focused_app_package in self._settings.allowlist_packages
+                )
+            ):
+                warning = (
+                    f"focus_package != expected_package "
+                    f"({fg.current_focus_package} != {fg.focused_app_package}); "
+                    "overlay or system window may be active."
+                )
+            elif (
+                fg.current_focus_package is None
+                or fg.current_focus_package not in self._settings.allowlist_packages
+            ):
+                warning = (
+                    f"focus_package != expected_package: current focus "
+                    f"'{fg.current_focus_package}' is not in allowlist; UI actions will be blocked."
+                )
+
+            return SnapshotResult(
+                ok=True,
+                snapshot_id=snapshot_id,
+                expires_at=expires_at,
+                current_focus_package=fg.current_focus_package,
+                focused_app_package=fg.focused_app_package,
+                screen_size=screen_size,
+                nodes=nodes,
+                warning=warning,
+            )
 
     async def act(
         self,
@@ -168,62 +193,43 @@ class AndroidHarness:
         allow_system_dialog: bool = False,
         allow_top_bar: bool = False,
     ) -> ActResult:
-        if action in ("launch", "force_stop"):
-            if not package:
-                raise McpToolError(
-                    ErrorCode.INVALID_INPUT,
-                    f"Action '{action}' requires a 'package' argument.",
+        async with self._action_lock:
+            if action in ("launch", "force_stop"):
+                if not package:
+                    raise McpToolError(
+                        ErrorCode.INVALID_INPUT,
+                        f"Action '{action}' requires a 'package' argument.",
+                    )
+                valid_pkg = check_package_allowed(package, self._settings.allowlist_packages)
+                if action == "launch":
+                    await self._backend.launch_package(valid_pkg)
+                else:
+                    await self._backend.force_stop_package(valid_pkg)
+                self._ref_cache.invalidate()
+                return ActResult(
+                    ok=True,
+                    executed_action=f"{action}:{valid_pkg}",
+                    current_focus_package=valid_pkg if action == "launch" else None,
                 )
-            valid_pkg = check_package_allowed(package, self._settings.allowlist_packages)
-            if action == "launch":
-                await self._backend.launch_package(valid_pkg)
-            else:
-                await self._backend.force_stop_package(valid_pkg)
-            self._ref_cache.invalidate()
-            return ActResult(
-                ok=True,
-                executed_action=f"{action}:{valid_pkg}",
-                current_focus_package=valid_pkg if action == "launch" else None,
+
+            fg = await get_foreground_state(self._runner)
+            verify_foreground_for_action(
+                fg,
+                self._settings.allowlist_packages,
+                action=action,
+                allow_system_dialog=allow_system_dialog,
             )
 
-        fg = await get_foreground_state(self._runner)
-        verify_foreground_for_action(
-            fg,
-            self._settings.allowlist_packages,
-            action=action,
-            allow_system_dialog=allow_system_dialog,
-        )
-
-        if action == "tap":
-            if not ref:
-                raise McpToolError(
-                    ErrorCode.INVALID_INPUT,
-                    "Action 'tap' requires a 'ref' (e.g. '@e1').",
+            if action == "tap":
+                if not ref:
+                    raise McpToolError(
+                        ErrorCode.INVALID_INPUT,
+                        "Action 'tap' requires a 'ref' (e.g. '@e1').",
+                    )
+                node = self._ref_cache.resolve(
+                    ref,
+                    expected_focus_package=fg.current_focus_package,
                 )
-            node = self._ref_cache.resolve(ref)
-            cx, cy = node.center
-            verify_top_bar_guard(
-                cy,
-                self._settings.top_bar_guard_px,
-                allow_top_bar=allow_top_bar,
-            )
-            await self._backend.tap(cx, cy)
-            self._ref_cache.invalidate()
-            return ActResult(
-                ok=True,
-                executed_action=f"tap:{ref}({cx},{cy})",
-                current_focus_package=fg.current_focus_package,
-            )
-
-        if action == "type":
-            if text is None:
-                raise McpToolError(
-                    ErrorCode.INVALID_INPUT,
-                    "Action 'type' requires a 'text' argument.",
-                )
-            escaped = validate_and_escape_input_text(text)
-            if ref is not None:
-                node = self._ref_cache.resolve(ref)
                 cx, cy = node.center
                 verify_top_bar_guard(
                     cy,
@@ -231,58 +237,96 @@ class AndroidHarness:
                     allow_top_bar=allow_top_bar,
                 )
                 await self._backend.tap(cx, cy)
-                await self._sleep(0.2)
-            await self._backend.type_text(escaped)
-            self._ref_cache.invalidate()
-            return ActResult(
-                ok=True,
-                executed_action=f"type:{ref or 'focused'}",
-                current_focus_package=fg.current_focus_package,
-            )
-
-        if action == "swipe":
-            if swipe_coords is None or len(swipe_coords) != 4:
-                raise McpToolError(
-                    ErrorCode.INVALID_INPUT,
-                    "Action 'swipe' requires swipe_coords=(x1, y1, x2, y2).",
+                self._ref_cache.invalidate()
+                return ActResult(
+                    ok=True,
+                    executed_action=f"tap:{ref}({cx},{cy})",
+                    current_focus_package=fg.current_focus_package,
                 )
-            x1, y1, x2, y2 = swipe_coords
-            if x1 < 0 or y1 < 0 or x2 < 0 or y2 < 0:
-                raise McpToolError(
-                    ErrorCode.INVALID_INPUT,
-                    f"Swipe coordinates must be non-negative: {swipe_coords}",
+
+            if action == "type":
+                if text is None:
+                    raise McpToolError(
+                        ErrorCode.INVALID_INPUT,
+                        "Action 'type' requires a 'text' argument.",
+                    )
+                escaped = validate_and_escape_input_text(text)
+                if ref is not None:
+                    expected_pkg = (
+                        fg.focused_app_package if fg.is_ime_window else fg.current_focus_package
+                    )
+                    node = self._ref_cache.resolve(
+                        ref,
+                        expected_focus_package=expected_pkg,
+                    )
+                    cx, cy = node.center
+                    verify_top_bar_guard(
+                        cy,
+                        self._settings.top_bar_guard_px,
+                        allow_top_bar=allow_top_bar,
+                    )
+                    await self._backend.tap(cx, cy)
+                    self._ref_cache.invalidate()
+                    await self._sleep(0.2)
+                    fg_after = await get_foreground_state(self._runner)
+                    verify_foreground_for_action(
+                        fg_after,
+                        self._settings.allowlist_packages,
+                        action="type",
+                        allow_system_dialog=allow_system_dialog,
+                    )
+                    fg = fg_after
+                await self._backend.type_text(escaped)
+                self._ref_cache.invalidate()
+                return ActResult(
+                    ok=True,
+                    executed_action=f"type:{ref or 'focused'}",
+                    current_focus_package=fg.current_focus_package,
                 )
-            verify_top_bar_guard(
-                y1,
-                self._settings.top_bar_guard_px,
-                allow_top_bar=allow_top_bar,
-            )
-            verify_top_bar_guard(
-                y2,
-                self._settings.top_bar_guard_px,
-                allow_top_bar=allow_top_bar,
-            )
-            await self._backend.swipe(x1, y1, x2, y2)
-            self._ref_cache.invalidate()
-            return ActResult(
-                ok=True,
-                executed_action=f"swipe:({x1},{y1})->({x2},{y2})",
-                current_focus_package=fg.current_focus_package,
-            )
 
-        if action == "back":
-            await self._backend.press_back()
-            self._ref_cache.invalidate()
-            return ActResult(
-                ok=True,
-                executed_action="back",
-                current_focus_package=fg.current_focus_package,
-            )
+            if action == "swipe":
+                if swipe_coords is None or len(swipe_coords) != 4:
+                    raise McpToolError(
+                        ErrorCode.INVALID_INPUT,
+                        "Action 'swipe' requires swipe_coords=(x1, y1, x2, y2).",
+                    )
+                x1, y1, x2, y2 = swipe_coords
+                if x1 < 0 or y1 < 0 or x2 < 0 or y2 < 0:
+                    raise McpToolError(
+                        ErrorCode.INVALID_INPUT,
+                        f"Swipe coordinates must be non-negative: {swipe_coords}",
+                    )
+                verify_top_bar_guard(
+                    y1,
+                    self._settings.top_bar_guard_px,
+                    allow_top_bar=allow_top_bar,
+                )
+                verify_top_bar_guard(
+                    y2,
+                    self._settings.top_bar_guard_px,
+                    allow_top_bar=allow_top_bar,
+                )
+                await self._backend.swipe(x1, y1, x2, y2)
+                self._ref_cache.invalidate()
+                return ActResult(
+                    ok=True,
+                    executed_action=f"swipe:({x1},{y1})->({x2},{y2})",
+                    current_focus_package=fg.current_focus_package,
+                )
 
-        raise McpToolError(
-            ErrorCode.INVALID_INPUT,
-            f"Unsupported action: {action!r}",
-        )
+            if action == "back":
+                await self._backend.press_back()
+                self._ref_cache.invalidate()
+                return ActResult(
+                    ok=True,
+                    executed_action="back",
+                    current_focus_package=fg.current_focus_package,
+                )
+
+            raise McpToolError(
+                ErrorCode.INVALID_INPUT,
+                f"Unsupported action: {action!r}",
+            )
 
     async def assert_ui(
         self,
@@ -306,14 +350,21 @@ class AndroidHarness:
                 "timeout_sec and poll_interval_sec must be positive numbers.",
             )
 
+        since_args: list[str] = []
+        date_res = await self._runner.run(["shell", "date", "+%s"], timeout=4.0)
+        date_str = date_res.stdout.strip() if date_res.returncode == 0 else ""
+        if date_str.isdigit():
+            since_args = ["-T", f"{int(date_str)}.000"]
+
         start = time.monotonic()
         while True:
-            # Parallel crash check via logcat.
+            # Parallel crash check via logcat (scoped to assert start timestamp when available).
             crash_res = await self._runner.run(
                 [
                     "shell",
                     "logcat",
                     "-d",
+                    *since_args,
                     "-t",
                     "50",
                     "AndroidRuntime:E",
@@ -524,6 +575,7 @@ class AndroidHarness:
                     break
                 if out_path is None:
                     raise OSError("Failed to allocate unique screenshot filename")
+                _rotate_screenshots(out_dir)
         except (UnidentifiedImageError, OSError) as exc:
             raise McpToolError(
                 ErrorCode.ADB_COMMAND_FAILED,

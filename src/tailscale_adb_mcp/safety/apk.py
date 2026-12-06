@@ -14,6 +14,7 @@ _RES_XML_TYPE = 0x0003
 _RES_XML_START_ELEMENT_TYPE = 0x0102
 _UTF8_FLAG = 1 << 8
 _TYPE_STRING = 0x03
+_MAX_MANIFEST_BYTES = 10 * 1024 * 1024  # 10 MiB zip-bomb guard
 
 
 def _read_utf8_len(data: bytes, offset: int) -> tuple[int, int]:
@@ -154,12 +155,30 @@ def extract_apk_package_name(apk_path: str | Path) -> str:
     try:
         with zipfile.ZipFile(path, "r") as zf:
             try:
-                manifest_bytes = zf.read("AndroidManifest.xml")
+                info = zf.getinfo("AndroidManifest.xml")
             except KeyError as exc:
                 raise McpToolError(
                     ErrorCode.INVALID_INPUT,
                     f"Archive '{apk_path}' does not contain AndroidManifest.xml.",
                 ) from exc
+            if info.file_size > _MAX_MANIFEST_BYTES:
+                raise McpToolError(
+                    ErrorCode.INVALID_INPUT,
+                    (
+                        f"AndroidManifest.xml in '{apk_path}' exceeds maximum allowed size "
+                        f"({info.file_size} > {_MAX_MANIFEST_BYTES} bytes)."
+                    ),
+                )
+            with zf.open(info, "r") as manifest_stream:
+                manifest_bytes = manifest_stream.read(_MAX_MANIFEST_BYTES + 1)
+            if len(manifest_bytes) > _MAX_MANIFEST_BYTES:
+                raise McpToolError(
+                    ErrorCode.INVALID_INPUT,
+                    (
+                        f"AndroidManifest.xml in '{apk_path}' exceeds maximum allowed size "
+                        f"({_MAX_MANIFEST_BYTES} bytes)."
+                    ),
+                )
     except zipfile.BadZipFile as exc:
         raise McpToolError(
             ErrorCode.INVALID_INPUT,

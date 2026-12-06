@@ -1,10 +1,11 @@
-"""Phase 3 UiBackend implementation backed by `uiautomator2 >= 3.2.0`."""
+"""UiBackend implementation backed by `uiautomator2 >= 3.2.0`."""
 
 from __future__ import annotations
 
 import asyncio
 import io
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from PIL import Image
@@ -68,11 +69,11 @@ def _is_timeout_exception(exc: Exception) -> bool:
 
 
 class UiAutomator2Backend:
-    """Phase 3 UI backend using `uiautomator2` (v3.x, no atx-agent) over ADB.
+    """UI backend using `uiautomator2` (v3.x, no atx-agent) over ADB.
 
     All synchronous `uiautomator2` calls are serialized via `runner.ui_lock`,
-    offloaded to worker threads via `asyncio.to_thread`, and bounded with
-    `asyncio.wait_for` so they never block the MCP asyncio event loop.
+    offloaded to a dedicated bounded `ThreadPoolExecutor`, and bounded with
+    `asyncio.wait_for` so they never starve the MCP asyncio event loop.
     """
 
     def __init__(
@@ -90,6 +91,10 @@ class UiAutomator2Backend:
         self._device: Any | None = None
         self._device_serial: str | None = None
         self._generation: int = 0
+        self._executor = ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="u2-worker",
+        )
 
     def reset(self) -> None:
         """Drop any cached `uiautomator2` device handle."""
@@ -136,8 +141,12 @@ class UiAutomator2Backend:
                 device = self._get_device_sync(serial, generation)
                 return fn(device)
 
+            loop = asyncio.get_running_loop()
             try:
-                return await asyncio.wait_for(asyncio.to_thread(_run_sync), timeout=timeout)
+                return await asyncio.wait_for(
+                    loop.run_in_executor(self._executor, _run_sync),
+                    timeout=timeout,
+                )
             except McpToolError:
                 raise
             except TimeoutError as exc:

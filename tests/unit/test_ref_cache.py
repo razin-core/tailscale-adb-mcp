@@ -54,3 +54,20 @@ def test_ref_cache_unknown_ref_raises_stale_ref() -> None:
     with pytest.raises(McpToolError) as exc_info:
         cache.resolve("@e99")
     assert exc_info.value.error.code == ErrorCode.STALE_REF
+
+
+def test_ref_cache_focus_package_mismatch_raises_stale_ref_and_invalidates() -> None:
+    cache = RefCache()
+    cache.store(
+        [_sample_node("@e1")],
+        ttl_sec=20.0,
+        focus_package="com.example.testapp",
+    )
+    assert cache.focus_package == "com.example.testapp"
+    assert cache.resolve("@e1", expected_focus_package="com.example.testapp").ref == "@e1"
+
+    with pytest.raises(McpToolError) as exc_info:
+        cache.resolve("@e1", expected_focus_package="com.example.otherapp")
+    assert exc_info.value.error.code == ErrorCode.STALE_REF
+    assert cache.snapshot_id is None
+    assert cache.focus_package is None

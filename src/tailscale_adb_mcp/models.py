@@ -1,4 +1,4 @@
-"""Pydantic v2 input/output contracts for Phase 1 & Phase 2 MCP tools."""
+"""Pydantic v2 input/output contracts for tailscale-adb-mcp tools."""
 
 from __future__ import annotations
 

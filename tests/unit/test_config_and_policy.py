@@ -53,6 +53,22 @@ def test_denylist_always_blocks_even_if_in_allowlist(pkg: str) -> None:
     assert exc_info.value.error.code == ErrorCode.PACKAGE_PROTECTED
 
 
+@pytest.mark.parametrize(
+    "pkg",
+    [
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.android.keychain",
+        "com.android.certinstaller",
+    ],
+)
+def test_critical_installer_and_keychain_packages_are_denylisted(pkg: str) -> None:
+    assert pkg in DENYLIST_PACKAGES
+    with pytest.raises(McpToolError) as exc_info:
+        check_package_allowed(pkg, allowlist=(pkg,))
+    assert exc_info.value.error.code == ErrorCode.PACKAGE_PROTECTED
+
+
 def test_package_not_in_allowlist_blocked() -> None:
     with pytest.raises(McpToolError) as exc_info:
         check_package_allowed("com.example.unknown", allowlist=("com.example.testapp",))

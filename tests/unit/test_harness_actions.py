@@ -367,3 +367,170 @@ async def test_type_with_ref_sleeps_between_tap_and_input(
     res = await harness.act(action="type", ref=editable.ref, text="hello")
     assert res.ok is True
     assert sleeps == [0.2]
+
+
+async def test_assert_ui_passes_since_timestamp_to_logcat(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    _wire_standard_screen(fake_runner)
+    fake_runner.on_run(
+        lambda args: args == ("shell", "date", "+%s"),
+        AdbResult(0, "1700000100\n", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "logcat", "-d"),
+        AdbResult(0, load_fixture("logcat_normal.txt"), ""),
+    )
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    res = await harness.assert_ui(text="Ready", package="com.example.testapp", timeout_sec=1.0)
+    assert res.ok is True
+    assert res.matched is True
+    logcat_calls = [
+        c[1] for c in fake_runner.calls if c[0] == "run" and c[1][:2] == ("shell", "logcat")
+    ]
+    assert len(logcat_calls) >= 1
+    assert "-T" in logcat_calls[0]
+    assert "1700000100.000" in logcat_calls[0]
+
+
+async def test_assert_ui_ignores_foreign_package_crash_when_package_set(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    _wire_standard_screen(fake_runner)
+    foreign_crash = (
+        "12-06 12:01:11.123  9999  9999 E AndroidRuntime: FATAL EXCEPTION: main\n"
+        "12-06 12:01:11.124  9999  9999 E AndroidRuntime: Process: com.other.unrelated, PID: 9999\n"
+        "12-06 12:01:11.125  9999  9999 E AndroidRuntime: java.lang.RuntimeException: boom\n"
+    )
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "logcat", "-d"),
+        AdbResult(0, foreign_crash, ""),
+    )
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    res = await harness.assert_ui(text="Ready", package="com.example.testapp", timeout_sec=1.0)
+    assert res.ok is True
+    assert res.matched is True
+    assert res.error is None
+
+
+async def test_act_tap_raises_stale_ref_when_focus_switches_between_allowed_apps(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    gcam_window = (
+        "WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)\n"
+        "  Display: mDisplayId=0 (organized)\n"
+        "    mCurrentFocus=Window{1234abcd u0 com.example.gcam/com.example.gcam.MainActivity}\n"
+        "    mFocusedApp=ActivityRecord{5678ef01 u0 com.example.gcam/.MainActivity t9}\n"
+    )
+    fake_runner.on_run(
+        lambda args: args == ("shell", "dumpsys", "window", "displays"),
+        [
+            AdbResult(0, load_fixture("dumpsys_window_allowed.txt"), ""),
+            AdbResult(0, gcam_window, ""),
+        ],
+    )
+    fake_runner.on_exec_out(
+        lambda args: args == ("uiautomator", "dump", "--compressed", "/dev/tty"),
+        load_fixture("uiautomator_sample.xml").encode("utf-8"),
+    )
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    await harness.snapshot()
+    with pytest.raises(McpToolError) as exc_info:
+        await harness.act(action="tap", ref="@e3")
+    assert exc_info.value.error.code == ErrorCode.STALE_REF
+    assert not any(c[1][:3] == ("shell", "input", "tap") for c in fake_runner.calls)
+
+
+async def test_act_type_with_ref_rechecks_focus_after_tap_and_blocks_foreign(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    fake_runner.on_run(
+        lambda args: args == ("shell", "dumpsys", "window", "displays"),
+        [
+            AdbResult(0, load_fixture("dumpsys_window_allowed.txt"), ""),
+            AdbResult(0, load_fixture("dumpsys_window_allowed.txt"), ""),
+            AdbResult(0, load_fixture("dumpsys_window_foreign.txt"), ""),
+        ],
+    )
+    fake_runner.on_exec_out(
+        lambda args: args == ("uiautomator", "dump", "--compressed", "/dev/tty"),
+        load_fixture("uiautomator_sample.xml").encode("utf-8"),
+    )
+
+    async def _no_sleep(_sec: float) -> None:
+        return None
+
+    harness = AndroidHarness(
+        fake_runner,
+        AdbUiAutomatorBackend(fake_runner),
+        default_settings,
+        RefCache(),
+        sleep_fn=_no_sleep,
+    )
+    snap = await harness.snapshot()
+    editable = next(n for n in snap.nodes if n.editable)
+
+    with pytest.raises(McpToolError) as exc_info:
+        await harness.act(action="type", ref=editable.ref, text="secret123")
+    assert exc_info.value.error.code == ErrorCode.FOREGROUND_MISMATCH
+    assert not any(c[1][:3] == ("shell", "input", "text") for c in fake_runner.calls)
+
+
+async def test_concurrent_snapshot_and_act_do_not_deadlock(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    import asyncio
+
+    _wire_standard_screen(fake_runner)
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+    snap_res, act_res = await asyncio.wait_for(
+        asyncio.gather(harness.snapshot(), harness.act(action="back")),
+        timeout=2.0,
+    )
+    assert snap_res.ok is True
+    assert act_res.ok is True
+
+
+async def test_screenshot_rotates_old_files_keeping_newest_20(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    out_dir = Path(default_settings.screenshot_dir)
+    out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for idx in range(25):
+        old_file = out_dir / f"screen_{1000 + idx}.jpg"
+        old_file.write_bytes(b"old")
+        os.utime(old_file, ns=(1_000_000_000 + idx, 1_000_000_000 + idx))
+
+    fake_runner.on_exec_out(
+        lambda args: args == ("screencap", "-p"),
+        make_test_png(320, 480),
+    )
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    res = await harness.screenshot()
+    assert res.ok is True
+    assert res.file_path is not None
+    remaining = sorted(out_dir.glob("screen_*.jpg"))
+    assert len(remaining) == 20
+    assert Path(res.file_path) in remaining
+    assert (out_dir / "screen_1000.jpg") not in remaining
+    assert (out_dir / "screen_1005.jpg") not in remaining

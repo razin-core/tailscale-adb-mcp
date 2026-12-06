@@ -59,3 +59,14 @@ def test_invalid_package_name_in_manifest_rejected(tmp_path: Path) -> None:
     with pytest.raises(McpToolError) as exc_info:
         extract_apk_package_name(apk)
     assert exc_info.value.error.code == ErrorCode.INVALID_INPUT
+
+
+def test_oversized_manifest_rejected_as_zip_bomb(tmp_path: Path) -> None:
+    apk = tmp_path / "zipbomb.apk"
+    oversized = b"\x00" * (10 * 1024 * 1024 + 1)
+    with zipfile.ZipFile(apk, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("AndroidManifest.xml", oversized)
+    with pytest.raises(McpToolError) as exc_info:
+        extract_apk_package_name(apk)
+    assert exc_info.value.error.code == ErrorCode.INVALID_INPUT
+    assert "exceeds maximum allowed size" in exc_info.value.error.message

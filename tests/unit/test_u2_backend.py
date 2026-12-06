@@ -326,3 +326,29 @@ async def test_u2_backend_resets_handle_on_serial_switch_and_disconnect(
         "100.64.0.99:41234",
         "100.64.0.99:41234",
     ]
+
+
+async def test_u2_backend_runs_in_dedicated_bounded_executor(
+    fake_runner: FakeAdbRunner,
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    observed_threads: list[str] = []
+    sample_xml = load_fixture("uiautomator_gcam_viewfinder.xml")
+
+    class _ThreadRecordingDevice(FakeU2Device):
+        def dump_hierarchy(self) -> str:
+            observed_threads.append(threading.current_thread().name)
+            return super().dump_hierarchy()
+
+    backend = UiAutomator2Backend(
+        fake_runner,
+        connect_fn=lambda s: _ThreadRecordingDevice(s, xml=sample_xml),
+    )
+    assert isinstance(backend._executor, ThreadPoolExecutor)
+    assert backend._executor._max_workers == 2
+
+    await backend.dump_hierarchy()
+    assert len(observed_threads) == 1
+    assert observed_threads[0].startswith("u2-worker")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 from pathlib import Path
 
 from tailscale_adb_mcp.config import Settings
@@ -9,7 +10,11 @@ from tailscale_adb_mcp.errors import ErrorCode, McpToolError
 from tailscale_adb_mcp.harness.ref_cache import RefCache
 from tailscale_adb_mcp.models import InstallResult, PushResult
 from tailscale_adb_mcp.safety.apk import extract_apk_package_name
-from tailscale_adb_mcp.safety.policy import check_package_allowed, validate_push_path
+from tailscale_adb_mcp.safety.policy import (
+    check_package_allowed,
+    validate_canonical_push_parent,
+    validate_push_path,
+)
 from tailscale_adb_mcp.transport.runner import AdbRunner
 
 
@@ -65,6 +70,12 @@ async def push_file(
 ) -> PushResult:
     """Push a local file to a strictly allowlisted remote directory on the device."""
     src = Path(local_path).expanduser()
+    if src.is_symlink():
+        raise McpToolError(
+            ErrorCode.PATH_NOT_ALLOWED,
+            f"Local symlink is not allowed for android_push: {local_path}",
+            details={"local_path": local_path},
+        )
     if not src.is_file():
         raise McpToolError(
             ErrorCode.INVALID_INPUT,
@@ -72,6 +83,38 @@ async def push_file(
         )
 
     normalized_remote = validate_push_path(remote_path, settings.allowlist_push_dirs)
+
+    symlink_res = await runner.run(["shell", "test", "-L", normalized_remote], timeout=5.0)
+    if symlink_res.returncode == 0:
+        raise McpToolError(
+            ErrorCode.PATH_NOT_ALLOWED,
+            f"Remote path '{normalized_remote}' is a symlink and cannot be overwritten.",
+            details={"remote_path": normalized_remote},
+        )
+    symlink_err = f"{symlink_res.stdout}\n{symlink_res.stderr}".strip().lower()
+    if "offline" in symlink_err or "device not found" in symlink_err:
+        raise McpToolError(
+            ErrorCode.DEVICE_OFFLINE,
+            f"Device offline during symlink check: {symlink_res.stderr or symlink_res.stdout}",
+            hint="Reconnect using android_connect(port=<port>).",
+        )
+
+    remote_parent = posixpath.dirname(normalized_remote)
+    realpath_res = await runner.run(["shell", "realpath", remote_parent], timeout=5.0)
+    if realpath_res.returncode == 0:
+        resolved_lines = [line.strip() for line in realpath_res.stdout.splitlines() if line.strip()]
+        if resolved_lines:
+            validate_canonical_push_parent(resolved_lines[0], settings.allowlist_push_dirs)
+    else:
+        rp_err = f"{realpath_res.stdout}\n{realpath_res.stderr}".strip().lower()
+        if "offline" in rp_err or "device not found" in rp_err:
+            err_detail = realpath_res.stderr or realpath_res.stdout
+            raise McpToolError(
+                ErrorCode.DEVICE_OFFLINE,
+                f"Device offline during remote path check: {err_detail}",
+                hint="Reconnect using android_connect(port=<port>).",
+            )
+
     res = await runner.run(["push", str(src), normalized_remote], timeout=30.0)
     combined = f"{res.stdout}\n{res.stderr}".strip()
     if res.returncode != 0:
