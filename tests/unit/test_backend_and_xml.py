@@ -75,3 +75,68 @@ async def test_backend_dump_hierarchy_idle_state_error_raises_ui_dump_timeout(
     with pytest.raises(McpToolError) as exc_info:
         await backend.dump_hierarchy()
     assert exc_info.value.error.code == ErrorCode.UI_DUMP_TIMEOUT
+
+
+async def test_backend_dump_hierarchy_primary_timeout_falls_back_cleanly(
+    fake_runner: FakeAdbRunner,
+) -> None:
+    sample_xml = load_fixture("uiautomator_sample.xml").encode("utf-8")
+
+    def _timeout_primary(_args: tuple[str, ...]) -> bytes:
+        raise McpToolError(
+            ErrorCode.ADB_COMMAND_FAILED,
+            "ADB exec-out timed out after 8.0s",
+            details={"timeout_sec": 8},
+        )
+
+    fake_runner.on_exec_out(
+        lambda args: args == ("uiautomator", "dump", "--compressed", "/dev/tty"),
+        _timeout_primary,
+    )
+    fake_runner.on_run(
+        lambda args: args
+        == ("shell", "uiautomator", "dump", "--compressed", "/data/local/tmp/uidump.xml"),
+        AdbResult(0, "UI hierchary dumped to: /data/local/tmp/uidump.xml\n", ""),
+    )
+    fake_runner.on_exec_out(
+        lambda args: args == ("cat", "/data/local/tmp/uidump.xml"),
+        sample_xml,
+    )
+
+    backend = AdbUiAutomatorBackend(fake_runner)
+    xml = await backend.dump_hierarchy()
+    assert xml.startswith("<?xml")
+    assert ("run", ("shell", "rm", "-f", "/data/local/tmp/uidump.xml")) in fake_runner.calls
+
+
+async def test_backend_dump_hierarchy_double_timeout_raises_ui_dump_timeout(
+    fake_runner: FakeAdbRunner,
+) -> None:
+    def _timeout(_args: tuple[str, ...]) -> AdbResult:
+        raise McpToolError(
+            ErrorCode.ADB_COMMAND_FAILED,
+            "ADB command timed out after 8.0s",
+            details={"timeout_sec": 8},
+        )
+
+    fake_runner.on_exec_out(
+        lambda args: args == ("uiautomator", "dump", "--compressed", "/dev/tty"),
+        lambda _args: (_ for _ in ()).throw(
+            McpToolError(
+                ErrorCode.ADB_COMMAND_FAILED,
+                "ADB exec-out timed out after 8.0s",
+                details={"timeout_sec": 8},
+            )
+        ),
+    )
+    fake_runner.on_run(
+        lambda args: args
+        == ("shell", "uiautomator", "dump", "--compressed", "/data/local/tmp/uidump.xml"),
+        _timeout,
+    )
+
+    backend = AdbUiAutomatorBackend(fake_runner)
+    with pytest.raises(McpToolError) as exc_info:
+        await backend.dump_hierarchy()
+    assert exc_info.value.error.code == ErrorCode.UI_DUMP_TIMEOUT
+    assert ("run", ("shell", "rm", "-f", "/data/local/tmp/uidump.xml")) in fake_runner.calls

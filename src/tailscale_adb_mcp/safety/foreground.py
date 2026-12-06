@@ -18,6 +18,8 @@ _CURRENT_FOCUS_RE = re.compile(r"mCurrentFocus=Window\{[^\}]*\s+([^\s\}]+)\}")
 _FOCUSED_APP_RE = re.compile(
     r"mFocusedApp=(?:ActivityRecord|AppWindowToken)\{[^\}]*\s+([a-zA-Z0-9_.]+)/[^\s\}]+"
 )
+_DISPLAY_0_RE = re.compile(r"(?:^|\n)\s*Display\s+(?:#0\b|:\s*mDisplayId=0\b)")
+_NEXT_DISPLAY_RE = re.compile(r"(?:^|\n)\s*Display\s+(?:#\d+\b|:\s*mDisplayId=\d+\b)")
 _IME_MARKERS = ("inputmethod", "gboard", "swiftkey", "latinime")
 
 
@@ -42,26 +44,38 @@ def _is_ime_window_token(token: str) -> bool:
     return any(marker in lower for marker in _IME_MARKERS)
 
 
+def _slice_display_zero(output: str) -> str:
+    """Scope multi-display dumpsys output to Display #0 when present."""
+    start_match = _DISPLAY_0_RE.search(output)
+    if not start_match:
+        return output
+    next_match = _NEXT_DISPLAY_RE.search(output, pos=start_match.end())
+    if next_match:
+        return output[start_match.start() : next_match.start()]
+    return output[start_match.start() :]
+
+
 def parse_dumpsys_window(output: str) -> ForegroundState:
     """Parse mCurrentFocus, mFocusedApp, IME, and overlay hints from dumpsys window output."""
+    scoped = _slice_display_zero(output)
     current_focus_window: str | None = None
     current_focus_package: str | None = None
     is_ime = False
 
-    focus_match = _CURRENT_FOCUS_RE.search(output)
+    focus_match = _CURRENT_FOCUS_RE.search(scoped)
     if focus_match:
         current_focus_window = focus_match.group(1)
         current_focus_package = _extract_package_from_window_token(current_focus_window)
         is_ime = _is_ime_window_token(current_focus_window)
 
     focused_app_package: str | None = None
-    app_match = _FOCUSED_APP_RE.search(output)
+    app_match = _FOCUSED_APP_RE.search(scoped)
     if app_match:
         candidate = app_match.group(1)
         if PACKAGE_NAME_RE.match(candidate):
             focused_app_package = candidate
 
-    has_overlay = "TYPE_APPLICATION_OVERLAY" in output or "ty=APPLICATION_OVERLAY" in output
+    has_overlay = "TYPE_APPLICATION_OVERLAY" in scoped or "ty=APPLICATION_OVERLAY" in scoped
 
     return ForegroundState(
         current_focus_package=current_focus_package,

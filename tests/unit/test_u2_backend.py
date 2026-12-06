@@ -141,12 +141,13 @@ async def test_u2_backend_full_harness_workflow_gcam_viewfinder(
     assert tap_res.ok is True
     assert ("click", 540, 2020) in fake_dev.actions
 
-    # 3. Type into config field (verifies space unescaping '%s' -> ' ')
+    # 3. Type into config field (uses direct ADB input text to preserve user's Gboard)
     snap2 = await harness.snapshot()
     cfg_input = next(n for n in snap2.nodes if n.editable)
     type_res = await harness.act(action="type", ref=cfg_input.ref, text="Night Mode v2")
     assert type_res.ok is True
-    assert ("send_keys", "Night Mode v2") in fake_dev.actions
+    assert ("run", ("shell", "input", "text", "Night%sMode%sv2")) in fake_runner.calls
+    assert not any(a[0] == "send_keys" for a in fake_dev.actions)
 
     # 4. Swipe, back, launch, force_stop
     swipe_res = await harness.act(action="swipe", swipe_coords=(200, 1200, 800, 1200))

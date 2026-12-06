@@ -105,3 +105,19 @@ async def test_get_foreground_state_falls_back_to_window_windows(
     state = await get_foreground_state(fake_runner)
     assert state.current_focus_package == "com.example.testapp"
     assert ("run", ("shell", "dumpsys", "window", "windows")) in fake_runner.calls
+
+
+def test_parse_dumpsys_window_multi_display_prefers_display_zero() -> None:
+    multi_display = (
+        "Display #2 (virtual):\n"
+        "  mCurrentFocus=Window{999 u0 com.example.virtualapp/com.example.virtualapp.Main}\n"
+        "  mFocusedApp=ActivityRecord{888 u0 com.example.virtualapp/.Main t99}\n"
+        "Display #0 (default):\n"
+        "  mCurrentFocus=Window{111 u0 com.example.testapp/com.example.testapp.MainActivity}\n"
+        "  mFocusedApp=ActivityRecord{222 u0 com.example.testapp/.MainActivity t1}\n"
+        "Display #3 (secondary):\n"
+        "  mCurrentFocus=Window{333 u0 com.motorola.systemui.desk/.DeskActivity}\n"
+    )
+    state = parse_dumpsys_window(multi_display)
+    assert state.current_focus_package == "com.example.testapp"
+    assert state.focused_app_package == "com.example.testapp"

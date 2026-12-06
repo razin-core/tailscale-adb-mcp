@@ -204,13 +204,27 @@ class UiAutomator2Backend:
         )
 
     async def type_text(self, escaped_text: str) -> None:
-        # Safety Layer escapes spaces to '%s' for `adb shell input text` and forbids literal '%'.
-        plain_text = escaped_text.replace("%s", " ")
-        await self._call_u2(
-            "type",
-            lambda dev: dev.send_keys(plain_text),
-            timeout=self._action_timeout_sec,
-        )
+        # Use direct ADB `input text` under ui_lock so uiautomator2 never switches
+        # the user's system keyboard (e.g. Gboard) to AdbKeyboard on Android 16.
+        async with self._runner.ui_lock:
+            self._require_serial()
+            res = await self._runner.run(
+                ["shell", "input", "text", escaped_text],
+                timeout=self._action_timeout_sec,
+            )
+            if res.returncode != 0:
+                err_text = (res.stderr or res.stdout).strip()
+                if "offline" in err_text.lower() or "device not found" in err_text.lower():
+                    self.reset()
+                    raise McpToolError(
+                        ErrorCode.DEVICE_OFFLINE,
+                        f"Device offline during type: {err_text}",
+                        hint="Reconnect using android_connect(port=<port>).",
+                    )
+                raise McpToolError(
+                    ErrorCode.ADB_COMMAND_FAILED,
+                    f"ADB command failed during type (rc={res.returncode}): {err_text}",
+                )
 
     async def swipe(
         self,

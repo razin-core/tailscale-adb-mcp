@@ -295,3 +295,75 @@ async def test_logs_strips_ansi_and_control_sequences(
     res = await harness.logs(package="com.example.testapp", max_lines=10)
     assert res.ok is True
     assert res.lines == ["12-06 12:00:00 W Tag: RED bell"]
+
+
+async def test_logs_passes_since_seconds_timestamp_to_logcat(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    fake_runner.on_run(
+        lambda args: args == ("shell", "date", "+%s"),
+        AdbResult(0, "1700000100\n", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args == ("shell", "pidof", "-s", "com.example.testapp"),
+        AdbResult(0, "4321\n", ""),
+    )
+    fake_runner.on_run(
+        lambda args: args[:3] == ("shell", "logcat", "-d"),
+        AdbResult(0, "12-06 12:00:00 W Tag: ok\n", ""),
+    )
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    res = await harness.logs(package="com.example.testapp", since_seconds=60)
+    assert res.ok is True
+    logcat_calls = [
+        c[1] for c in fake_runner.calls if c[0] == "run" and c[1][:2] == ("shell", "logcat")
+    ]
+    assert len(logcat_calls) == 1
+    assert "-T" in logcat_calls[0]
+    assert "1700000040.000" in logcat_calls[0]
+
+
+async def test_swipe_rejects_negative_coords_and_top_bar_y2(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    _wire_standard_screen(fake_runner)
+    harness = AndroidHarness(
+        fake_runner, AdbUiAutomatorBackend(fake_runner), default_settings, RefCache()
+    )
+
+    with pytest.raises(McpToolError) as exc_neg:
+        await harness.act(action="swipe", swipe_coords=(-10, 500, 500, 500))
+    assert exc_neg.value.error.code == ErrorCode.INVALID_INPUT
+
+    with pytest.raises(McpToolError) as exc_top_y2:
+        await harness.act(action="swipe", swipe_coords=(500, 800, 500, 50))
+    assert exc_top_y2.value.error.code == ErrorCode.FOREGROUND_MISMATCH
+
+
+async def test_type_with_ref_sleeps_between_tap_and_input(
+    fake_runner: FakeAdbRunner,
+    default_settings: Settings,
+) -> None:
+    _wire_standard_screen(fake_runner)
+    sleeps: list[float] = []
+
+    async def _fake_sleep(sec: float) -> None:
+        sleeps.append(sec)
+
+    harness = AndroidHarness(
+        fake_runner,
+        AdbUiAutomatorBackend(fake_runner),
+        default_settings,
+        RefCache(),
+        sleep_fn=_fake_sleep,
+    )
+    snap = await harness.snapshot()
+    editable = next(n for n in snap.nodes if n.editable)
+    res = await harness.act(action="type", ref=editable.ref, text="hello")
+    assert res.ok is True
+    assert sleeps == [0.2]

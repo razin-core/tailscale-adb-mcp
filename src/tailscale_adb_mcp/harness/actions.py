@@ -231,6 +231,7 @@ class AndroidHarness:
                     allow_top_bar=allow_top_bar,
                 )
                 await self._backend.tap(cx, cy)
+                await self._sleep(0.2)
             await self._backend.type_text(escaped)
             self._ref_cache.invalidate()
             return ActResult(
@@ -246,8 +247,18 @@ class AndroidHarness:
                     "Action 'swipe' requires swipe_coords=(x1, y1, x2, y2).",
                 )
             x1, y1, x2, y2 = swipe_coords
+            if x1 < 0 or y1 < 0 or x2 < 0 or y2 < 0:
+                raise McpToolError(
+                    ErrorCode.INVALID_INPUT,
+                    f"Swipe coordinates must be non-negative: {swipe_coords}",
+                )
             verify_top_bar_guard(
                 y1,
+                self._settings.top_bar_guard_px,
+                allow_top_bar=allow_top_bar,
+            )
+            verify_top_bar_guard(
+                y2,
                 self._settings.top_bar_guard_px,
                 allow_top_bar=allow_top_bar,
             )
@@ -391,6 +402,13 @@ class AndroidHarness:
                 "since_seconds must be a positive integer.",
             )
 
+        since_args: list[str] = []
+        date_res = await self._runner.run(["shell", "date", "+%s"], timeout=4.0)
+        date_str = date_res.stdout.strip() if date_res.returncode == 0 else ""
+        if date_str.isdigit():
+            since_epoch = max(0, int(date_str) - since_seconds)
+            since_args = ["-T", f"{since_epoch}.000"]
+
         pid_res = await self._runner.run(["shell", "pidof", "-s", valid_pkg], timeout=6.0)
         pid_str = pid_res.stdout.strip() if pid_res.returncode == 0 else ""
 
@@ -402,6 +420,7 @@ class AndroidHarness:
                     "shell",
                     "logcat",
                     "-d",
+                    *since_args,
                     f"--pid={pid}",
                     f"*:{level}",
                     "AndroidRuntime:E",
@@ -420,7 +439,16 @@ class AndroidHarness:
             pid = None
             process_running = False
             log_res = await self._runner.run(
-                ["shell", "logcat", "-d", "-t", "200", "AndroidRuntime:E", f"*:{level}"],
+                [
+                    "shell",
+                    "logcat",
+                    "-d",
+                    *since_args,
+                    "-t",
+                    "200",
+                    "AndroidRuntime:E",
+                    f"*:{level}",
+                ],
                 timeout=10.0,
             )
             if log_res.returncode != 0:

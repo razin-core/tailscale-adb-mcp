@@ -76,18 +76,31 @@ class AdbUiAutomatorBackend:
             f"ADB command failed during {action_desc} (rc={rc}): {err_text}",
         )
 
+    @staticmethod
+    def _is_timeout_error(exc: McpToolError) -> bool:
+        return exc.error.code == ErrorCode.ADB_COMMAND_FAILED and (
+            "timeout_sec" in exc.error.details or "timed out" in exc.error.message.lower()
+        )
+
     async def dump_hierarchy(self) -> str:
         async with self._runner.ui_lock:
             # Primary fast path: stream compressed dump directly via /dev/tty.
-            primary_bytes = await self._runner.exec_out(
-                ["uiautomator", "dump", "--compressed", "/dev/tty"],
-                timeout=8.0,
-            )
-            primary_text = primary_bytes.decode("utf-8", errors="replace")
-            self._raise_if_idle_error(primary_text)
-            cleaned = clean_uiautomator_xml(primary_text)
-            if cleaned:
-                return cleaned
+            try:
+                primary_bytes = await self._runner.exec_out(
+                    ["uiautomator", "dump", "--compressed", "/dev/tty"],
+                    timeout=8.0,
+                )
+            except McpToolError as exc:
+                if not self._is_timeout_error(exc):
+                    raise
+                primary_bytes = b""
+
+            if primary_bytes:
+                primary_text = primary_bytes.decode("utf-8", errors="replace")
+                self._raise_if_idle_error(primary_text)
+                cleaned = clean_uiautomator_xml(primary_text)
+                if cleaned:
+                    return cleaned
 
             # Fallback path: write to /data/local/tmp/uidump.xml, read via exec-out, then remove.
             try:
@@ -108,6 +121,17 @@ class AdbUiAutomatorBackend:
                 cleaned_fallback = clean_uiautomator_xml(fallback_text)
                 if cleaned_fallback:
                     return cleaned_fallback
+            except McpToolError as exc:
+                if self._is_timeout_error(exc):
+                    raise McpToolError(
+                        ErrorCode.UI_DUMP_TIMEOUT,
+                        "uiautomator dump timed out on both /dev/tty and fallback paths.",
+                        hint=(
+                            "Use android_screenshot() or switch to "
+                            "TAILSCALE_ADB_UI_BACKEND=uiautomator2."
+                        ),
+                    ) from exc
+                raise
             finally:
                 await self._runner.run(["shell", "rm", "-f", _TMP_DUMP_PATH], timeout=5.0)
 
