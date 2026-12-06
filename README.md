@@ -8,7 +8,9 @@ Local Python MCP server (`stdio`, Pydantic v2) for **safe, deterministic Android
 
 ## Why This Exists
 
-Running an AI agent directly against a personal Android phone over raw `adb shell` is fragile and unsafe: a heads-up notification, incoming call, or banking app can steal focus mid-tap, while raw `dumpsys` and base64 screenshots burn tens of thousands of tokens.
+`tailscale-adb-mcp` is a **local, zero-infra `stdio` MCP server** (no cloud proxy, no Docker/K8s device farm, no raw `adb shell` pass-through) engineered specifically for safely operating a **personal, unrooted Android phone** (including Android 16) over Tailscale.
+
+Running an AI agent directly against a personal phone over raw `adb shell` or cloud shell proxies is fragile and unsafe: a heads-up notification, incoming call, or banking app can steal focus mid-tap, while raw `dumpsys` and base64 screenshots burn tens of thousands of tokens.
 
 `tailscale-adb-mcp` puts a **deterministic Safety Layer** and a **compact `@e1..@eN` UI harness** between the LLM and `adb`:
 
@@ -39,6 +41,8 @@ flowchart TD
 - **Display density (`TAILSCALE_ADB_TOP_BAR_GUARD_PX`):** default `140` targets FHD+ (~1080p); lower to `~90` on 720p screens or raise to `~190` on QHD+ (1440p).
 - **Context privacy:** screenshots stay on local disk (`0o600`, no base64 in LLM context), radio diagnostics omit IMEI/IMSI/CellID, and `logcat` lines apply **best-effort** heuristic redaction for `Bearer`/`Basic` headers, JWTs, and common KV/JSON secret keys (`api_key`, `access_token`, `client_secret`, `password`, `secret`) — this does not guarantee detection of arbitrary opaque tokens.
 
+See [`SECURITY.md`](SECURITY.md) for the full security policy and vulnerability reporting process.
+
 ## MCP Tools (12 Total)
 
 | Category | Tool | What It Does |
@@ -55,6 +59,60 @@ flowchart TD
 | **Doctor (RO)** | `android_doctor_battery` | Level %, SOH %, cycle count, temperature °C, voltage mV, charging/health, full vs design capacity |
 | | `android_doctor_radio` | Anonymized LTE/NR metrics (bands, EARFCN, bandwidth, RSRP/RSRQ/SINR, CA) with Android 16 `mCellInfo=[]` fallback |
 | | `android_doctor_system` | Uptime, RAM/ZRAM, top `<= 10` processes by PSS, thermal zones (`<= 12`), `/data` storage |
+
+## Example Agent Loop
+
+### 1. Compact UI Snapshot → Safe Tap → Structured Guardrail
+
+`android_snapshot()` omits empty/default fields and caches `@eN` centers server-side (bound to `current_focus_package`, TTL `20s`):
+
+```json
+{
+  "ok": true,
+  "snapshot_id": "snap_8f3a1c",
+  "expires_at": 1796574020.5,
+  "current_focus_package": "com.example.yourapp",
+  "focused_app_package": "com.example.yourapp",
+  "screen_size": [1080, 2400],
+  "nodes": [
+    {"ref": "@e1", "role": "EditText", "resource_id": "input_host", "bounds": [64, 420, 1016, 540], "center": [540, 480], "clickable": true, "editable": true},
+    {"ref": "@e2", "role": "Button", "text": "Connect", "resource_id": "btn_connect", "bounds": [340, 600, 740, 720], "center": [540, 660], "clickable": true},
+    {"ref": "@e3", "role": "Switch", "text": "Low-latency mode", "bounds": [64, 780, 1016, 880], "center": [540, 830], "clickable": true, "checked": true}
+  ]
+}
+```
+
+Next, `android_act(action="tap", ref="@e2")` executes the tap and invalidates `@eN` refs. If focus unexpectedly switches to an unallowlisted app (e.g. a notification or messenger), the Safety Layer blocks execution fail-closed with a structured error:
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "FOREGROUND_MISMATCH",
+    "message": "Foreground package 'com.example.messenger' is not in TAILSCALE_ADB_ALLOWLIST_PACKAGES.",
+    "hint": "Bring an allowlisted app to the foreground before performing UI actions.",
+    "details": {"current_focus_package": "com.example.messenger"}
+  }
+}
+```
+
+### 2. Anonymized Read-Only Diagnostics (`android_doctor_radio`)
+
+```json
+{
+  "ok": true,
+  "registered": true,
+  "network_type": "LTE",
+  "bands": [3, 7],
+  "earfcn": 3025,
+  "bandwidth_khz": 15000,
+  "rsrp_dbm": -95,
+  "rsrq_db": -11,
+  "sinr_db": 14,
+  "signal_level": 4,
+  "carrier_aggregation": true
+}
+```
 
 ## Quick Start
 
